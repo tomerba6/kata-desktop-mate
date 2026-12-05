@@ -20,8 +20,18 @@ HELD, FALL and HAPPY end on the window's word, not on the clock. While Kata is i
 time passes for the brain, the quiet spell included, and nothing is drawn from the random.Random,
 so a hop leaves what Kata does afterwards as it would have been.
 
+The menu adds two kinds of instruction. pause(True) pauses wandering: a walk in progress stops at
+once, and the pick after a stay leaves walking out (Kata idles if nothing else is left), so Kata
+idles, sits and naps where it stands; a hop that interrupted a walk ends in IDLE. sit() and
+sleep() are orders: Kata sits, or sleeps, with no end and nothing drawn from the random.Random,
+until a click, a grab, the other order or carry_on() ends it. A click wakes an ordered nap as it
+wakes any nap. A click on an ordered sit hops, and after the hop Kata stands in a fresh IDLE on
+its own routine. Like clicks, orders mean nothing while Kata hops, is held or falls. An order
+restarts the quiet spell, and so does carry_on() when it ends one.
+
 While walking, Kata heads left or right by a coin and turns at either end of its walking range, so
-a walk that starts at an end heads away from it. The window moves the body at walk_velocity.
+a walk that starts at an end heads away from it. The window moves the body at walk_velocity, and
+set_speed() changes the speed when Kata's size changes.
 
 This module is plain Python with no Qt. Time comes in as dt and randomness as an injected
 random.Random, so the tests choose both.
@@ -101,8 +111,11 @@ class Brain:
         self._speed = walk_speed
         self._rng = rng
         self._facing = Facing.RIGHT
-        self._quiet = 0.0  # seconds since the last click, grab or nap
-        self._interrupted: tuple[State, float, float] | None = None  # what a hop goes back to
+        self._quiet = 0.0  # seconds since the last click, grab, order or nap
+        self._paused = False  # wandering paused: no walks
+        self._ordered: State | None = None  # the order in force, SIT or SLEEP
+        # What a hop goes back to; None means a fresh idle, after a click ended an ordered sit.
+        self._interrupted: tuple[State, float, float] | None = None
         self._enter(State.IDLE)
 
     @property
@@ -117,6 +130,16 @@ class Brain:
     @property
     def facing(self) -> Facing:
         return self._facing
+
+    @property
+    def paused(self) -> bool:
+        """Whether wandering is paused: Kata doesn't walk, but does everything else."""
+        return self._paused
+
+    @property
+    def ordered(self) -> State | None:
+        """The order in force, SIT or SLEEP, or None while Kata follows its own routine."""
+        return self._ordered
 
     @property
     def walk_speed(self) -> float:
@@ -135,7 +158,7 @@ class Brain:
 
     @property
     def time_left(self) -> float:
-        """Seconds until the current state ends; infinite while hopping, held or falling."""
+        """Seconds until the current state ends; infinite while hopping, held, falling or ordered."""
         return self._duration - self._elapsed
 
     def update(self, dt: float, x: float, walk_range: tuple[float, float]) -> None:
@@ -182,15 +205,53 @@ class Brain:
         self._quiet = 0.0
         if self._state is State.SLEEP:
             self._enter(State.IDLE)
+        elif self._ordered is not None:
+            self._interrupted = None  # the click ends the ordered sit: after the hop, a fresh idle
+            self._enter(State.HAPPY)
         else:
             self._interrupted = (self._state, self._elapsed, self._duration)
             self._enter(State.HAPPY)
 
     def finished(self) -> None:
         """The one-shot animation has played to its end. Ends a hop; means nothing otherwise."""
-        if self._state is State.HAPPY:
-            assert self._interrupted is not None  # every hop starts by keeping what it interrupted
-            self._state, self._elapsed, self._duration = self._interrupted
+        if self._state is not State.HAPPY:
+            return
+        back = self._interrupted
+        if back is None or (self._paused and back[0] is State.WALK):
+            self._enter(State.IDLE)  # an ordered sit is over, or a paused Kata doesn't walk on
+        else:
+            self._state, self._elapsed, self._duration = back
+
+    def pause(self, paused: bool) -> None:
+        """Pause wandering, or let Kata wander again. A walk in progress stops at once."""
+        self._paused = paused
+        if paused and self._state is State.WALK:
+            self._enter(State.IDLE)
+
+    def sit(self) -> None:
+        """Sit until told otherwise: a click, a grab, the other order, or carry_on()."""
+        self._order(State.SIT)
+
+    def sleep(self) -> None:
+        """Sleep until told otherwise. A click wakes Kata, as it does from any nap."""
+        self._order(State.SLEEP)
+
+    def carry_on(self) -> None:
+        """End the order in force: Kata stands idle, back on its own routine. No order, no change."""
+        if self._ordered is not None:
+            self._quiet = 0.0
+            self._enter(State.IDLE)
+
+    def set_speed(self, walk_speed: float) -> None:
+        """Walk at this speed from now on, mid-walk too: the window's size changed."""
+        self._speed = walk_speed
+
+    def _order(self, state: State) -> None:
+        """Sit or sleep with no end. Ignored while hopping, held or falling, as a click is."""
+        if self._state in UNTIMED:
+            return
+        self._quiet = 0.0
+        self._enter(state, ordered=True)
 
     def _next(self) -> None:
         """The current state's time is up: pick what follows."""
@@ -201,6 +262,11 @@ class Brain:
             self._enter(State.SLEEP)
         else:
             weights = self._config.weights_after(self._state)
+            if self._paused:
+                weights = tuple((state, weight) for state, weight in weights if state is not State.WALK)
+            if not weights:
+                self._enter(State.IDLE)  # paused, with nothing but a walk to pick
+                return
             states = [state for state, _ in weights]
             (chosen,) = self._rng.choices(states, weights=[weight for _, weight in weights])
             self._enter(chosen)
@@ -209,11 +275,12 @@ class Brain:
                 # and sends Kata away from it, so the coin needn't look at x.
                 self._facing = Facing.RIGHT if self._rng.random() < 0.5 else Facing.LEFT
 
-    def _enter(self, state: State) -> None:
-        """Start `state` afresh, with a time drawn from its range (none for the untimed states)."""
+    def _enter(self, state: State, *, ordered: bool = False) -> None:
+        """Start `state` afresh, with a time drawn from its range; none for an order or an untimed state."""
         self._state = state
         self._elapsed = 0.0
-        if state in UNTIMED:
+        self._ordered = state if ordered else None
+        if ordered or state in UNTIMED:
             self._duration = math.inf
         else:
             self._duration = self._rng.uniform(*self._config.time_range(state))
