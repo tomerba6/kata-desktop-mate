@@ -52,7 +52,7 @@ src/kata/
   geometry.py        placement: floors, grip, bounds (exists)       no Qt
   settings.py        load and save user settings (exists)           no Qt
   switches.py        developer switches, KATA_LOG lines (exists)    no Qt
-  crashlog.py        uncaught crashes appended to a file            no Qt
+  crashlog.py        uncaught crashes appended to a file (exists)   no Qt
   platform/
     windows.py       ctypes and winreg: window rectangles, autostart
   preview.py         sprite preview (exists)
