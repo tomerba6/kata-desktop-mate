@@ -21,6 +21,7 @@ module-path = [
     "src/kata/brain.py",
     "src/kata/drag.py",
     "src/kata/geometry.py",
+    "src/kata/settings.py",
     "src/kata/sheet.py",
     "src/kata/switches.py",
 ]

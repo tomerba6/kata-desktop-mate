@@ -54,6 +54,7 @@ include = [
     "*/kata/brain.py",
     "*/kata/drag.py",
     "*/kata/geometry.py",
+    "*/kata/settings.py",
     "*/kata/sheet.py",
     "*/kata/switches.py",
 ]

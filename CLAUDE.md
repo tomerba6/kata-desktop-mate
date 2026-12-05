@@ -50,7 +50,7 @@ src/kata/
   brain.py           behaviour state machine (exists)               no Qt
   platforms.py       floors and window tops Kata can stand on       no Qt
   geometry.py        placement: floors, grip, bounds (exists)       no Qt
-  settings.py        load and save user settings                    no Qt
+  settings.py        load and save user settings (exists)           no Qt
   switches.py        developer switches, KATA_LOG lines (exists)    no Qt
   crashlog.py        uncaught crashes appended to a file            no Qt
   platform/
