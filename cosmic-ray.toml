@@ -22,6 +22,7 @@ module-path = [
     "src/kata/crashlog.py",
     "src/kata/drag.py",
     "src/kata/geometry.py",
+    "src/kata/platform/windows.py",
     "src/kata/settings.py",
     "src/kata/sheet.py",
     "src/kata/switches.py",

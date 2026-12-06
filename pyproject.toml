@@ -55,6 +55,7 @@ include = [
     "*/kata/crashlog.py",
     "*/kata/drag.py",
     "*/kata/geometry.py",
+    "*/kata/platform/windows.py",
     "*/kata/settings.py",
     "*/kata/sheet.py",
     "*/kata/switches.py",

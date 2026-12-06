@@ -54,7 +54,7 @@ src/kata/
   switches.py        developer switches, KATA_LOG lines (exists)    no Qt
   crashlog.py        uncaught crashes appended to a file (exists)   no Qt
   platform/
-    windows.py       ctypes and winreg: window rectangles, autostart
+    windows.py       ctypes, winreg: one copy (exists); later window rects, autostart   no Qt
   preview.py         sprite preview (exists)
 tests/
   test_<module>.py   one per no-Qt module

@@ -94,7 +94,7 @@ Done. The plan, with its decisions and what was measured on the way: [docs/plans
 - The tray image is Kata's head cropped from the first `idle` frame.
 - `app.setQuitOnLastWindowClosed(False)`, so the app lives in the tray.
 - `Settings` dataclass saved as JSON. `settings.py` has no Qt: it loads from and saves to a path it is given, and `app.py` builds that path from `QStandardPaths.StandardLocation.AppConfigLocation`. Loaded at start. The file carries a `version`: a missing file, a broken file or another version means defaults, and in a readable file a single bad value falls back to its own default without losing the rest. Changing size rebuilds the frames.
-- One running copy only, using `QLockFile`.
+- One running copy only, using a named mutex (`CreateMutexW`, in `platform/windows.py`). Not `QLockFile`: a killed Kata leaves its lock file behind, and if Windows has meanwhile given its process id to another running Python, a new Kata can take that file for a live one. Windows lets go of a mutex however its process ends (M5 plan, step 5).
 - A crash log in `crashlog.py`, no Qt: a `sys.excepthook` that appends a timestamped traceback to `crash.log` in the settings folder, then hands the crash on to the previous hook. It never raises itself. The path and the clock are passed in, and `app.py` installs it. From M6 Kata runs under `pythonw.exe` with no console, so without this a crash would leave no trace.
 
 **Check by hand**
