@@ -1,23 +1,45 @@
 """The sprite metadata must describe the PNG that actually ships, and the frames cut from it.
 
-The first two tests read the PNG as a QImage, which needs no QApplication. The rest cut frames
-with load_frames(), and a QPixmap does need one: the `app` fixture (conftest.py), on Qt's
-offscreen platform. Frames are compared row by row as bytes, all in one pixel format (ARGB32,
-premultiplied), which is what QPixmap.toImage() gives here (checked).
+Tests that only read the PNG use a QImage, which needs no QApplication. Those that cut frames
+with load_frames() or make the tray icon get QPixmaps, which do need one: the `app` fixture
+(conftest.py), on Qt's offscreen platform. Frames are compared row by row as bytes, all in one
+pixel format (ARGB32, premultiplied), which is what QPixmap.toImage() gives here (checked).
 """
 
 from __future__ import annotations
 
+import importlib.util
+import sys
 from importlib.resources import as_file, files
+from pathlib import Path
+from types import ModuleType
 
 import pytest
+from PySide6.QtCore import QSize
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
 from kata.sheet import SheetInfo, read_sheet_info
-from kata.sprites import load_frames, mirrored
+from kata.sprites import load_frames, mirrored, tray_icon
 
 FORMAT = QImage.Format.Format_ARGB32_Premultiplied
+MAKE_SPRITES = Path(__file__).resolve().parent.parent / "tools" / "make_sprites.py"
+
+# What the tray asks its icon for on Windows at 150% display scaling, seen in step 4 of the M5
+# plan: Windows' small-icon size there (SM_CXSMICON, 24 screen pixels), taken as 24 Qt units at a
+# device-pixel ratio of 1.5, so 36 pixels.
+TRAY_REQUEST = QSize(24, 24)
+TRAY_DPR = 1.5
+
+
+def load_make_sprites() -> ModuleType:
+    """Import tools/make_sprites.py by its path: the tools folder is not a package."""
+    spec = importlib.util.spec_from_file_location("make_sprites", MAKE_SPRITES)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def sheet_image(info: SheetInfo) -> QImage:
@@ -81,6 +103,48 @@ def test_every_sheet_pixel_becomes_a_scale_by_scale_block(app: QApplication, sca
                 source = pixels(sheet[anim.row * info.frame_h + y // scale])
                 cell = source[col * info.frame_w : (col + 1) * info.frame_w]
                 assert row == b"".join(px * scale for px in cell), (name, col, y)
+
+
+def idle_cut(info: SheetInfo) -> QImage:
+    """idle's first frame cut by the tray box, straight from the sheet."""
+    x, y, w, h = info.icon
+    return sheet_image(info).copy(x, info.animations["idle"].row * info.frame_h + y, w, h)
+
+
+def test_the_tray_box_holds_the_whole_head_and_its_outline_in_idles_first_frame() -> None:
+    # Where make_sprites.py stamps the head in a standing pose, and the ring of pixels around it,
+    # where the outline goes: all of it is drawn in idle's first frame, and all of it is in the box.
+    tool = load_make_sprites()
+    info = read_sheet_info()
+    sheet = sheet_image(info)
+    top = info.animations["idle"].row * info.frame_h
+    hx, hy = tool.HEAD_AT
+    head = {(hx + x, hy + y) for y, row in enumerate(tool.HEAD) for x, ch in enumerate(row) if ch != "."}
+    ring = {(x + dx, y + dy) for x, y in head for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))} - head
+    bx, by, bw, bh = info.icon
+    for x, y in sorted(head | ring):
+        assert bx <= x < bx + bw and by <= y < by + bh, (x, y)
+        assert sheet.pixelColor(x, top + y).alpha() == 255, (x, y)
+
+
+def test_the_tray_icon_is_idles_first_frame_cut_by_the_box_at_one_size(app: QApplication) -> None:
+    info = read_sheet_info()
+    _, _, w, h = info.icon
+    icon = tray_icon(info)
+    assert icon.availableSizes() == [QSize(w, h)]
+    assert rows(icon.pixmap(QSize(w, h)).toImage()) == rows(idle_cut(info))
+
+
+def test_at_150_percent_the_tray_gets_the_image_unchanged(app: QApplication) -> None:
+    # Windows' tray slot there is 24 screen pixels, but Qt asks for 36 (24 x 1.5). Qt never
+    # enlarges an icon's image, and it would shrink a larger one smoothly, blurring it. So the
+    # icon holds one image, exactly the slot's size, and it comes back as it is.
+    info = read_sheet_info()
+    _, _, w, h = info.icon
+    assert (w, h) == (TRAY_REQUEST.width(), TRAY_REQUEST.height())
+    got = tray_icon(info).pixmap(TRAY_REQUEST, TRAY_DPR)
+    assert (got.width(), got.height()) == (w, h)
+    assert rows(got.toImage()) == rows(idle_cut(info))
 
 
 def test_mirrored_frames_are_the_frames_flipped_left_to_right(app: QApplication) -> None:

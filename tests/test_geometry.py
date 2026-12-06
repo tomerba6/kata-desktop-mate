@@ -86,6 +86,7 @@ def sheets(draw: st.DrawFn) -> SheetInfo:
         frame_h=frame_h,
         ground_y=draw(st.integers(min_value=0, max_value=frame_h)),
         animations={},
+        icon=(0, 0, 1, 1),  # placement never looks at the tray box
     )
 
 

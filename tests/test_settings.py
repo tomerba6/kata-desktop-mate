@@ -13,7 +13,7 @@ from __future__ import annotations
 import dataclasses
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import pytest
 from hypothesis import given
@@ -49,6 +49,11 @@ def test_settings_cannot_be_changed_in_place() -> None:
         Settings().scale = 4  # type: ignore[misc]
 
 
+def test_what_load_found_cannot_be_changed_in_place() -> None:
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        Loaded(Settings(), ()).fallbacks = ("scale",)  # type: ignore[misc]
+
+
 # --- A round trip ---------------------------------------------------------------------------------
 
 
@@ -65,6 +70,15 @@ def test_the_file_is_a_json_object_with_the_version_first(tmp_path: Path) -> Non
     assert json.loads(text) == {"version": 1, "scale": 2, "paused": False, "on_top": True}
     assert list(json.loads(text)) == ["version", "scale", "paused", "on_top"]
     assert VERSION == 1
+
+
+def test_the_file_is_laid_out_for_a_person_to_edit(tmp_path: Path) -> None:
+    # One key per line, indented two spaces, with a newline at the end. Read back as text, so the
+    # line endings are the platform's own.
+    path = tmp_path / "settings.json"
+    save(READ, path)
+    expected = '{\n  "version": 1,\n  "scale": 4,\n  "paused": true,\n  "on_top": false\n}\n'
+    assert path.read_text(encoding="utf-8") == expected
 
 
 def test_a_save_replaces_the_last_one(tmp_path: Path) -> None:
@@ -95,6 +109,24 @@ def test_a_save_onto_a_folder_raises_and_leaves_no_temporary_file(tmp_path: Path
     with pytest.raises(OSError):
         save(READ, path)
     assert [p.name for p in tmp_path.iterdir()] == ["settings.json"]
+
+
+def test_a_write_refused_before_the_file_exists_raises_that_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Nothing was made, so the clean-up finds nothing to remove. The caller, and the log line it
+    # writes, must get the write's own error, not a "file not found" from the clean-up. Such a
+    # refusal is hard to arrange for real, so writing is replaced.
+    refusal = PermissionError("refused")
+
+    def refuse(self: Path, *args: object, **kwargs: object) -> NoReturn:
+        raise refusal
+
+    monkeypatch.setattr(Path, "write_text", refuse)
+    with pytest.raises(PermissionError) as raised:
+        save(READ, tmp_path / "settings.json")
+    assert raised.value is refusal
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.fixture(scope="module")

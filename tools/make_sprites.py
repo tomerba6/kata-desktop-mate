@@ -59,6 +59,7 @@ HEAD = [
     "...cccccc.......",
 ]
 EYE_AT = (9, 9)  # top-left pixel of the eye inside HEAD
+HEAD_AT = (22, 15)  # where a standing pose stamps HEAD's top-left, before bob, head_dy and hops
 EYES = {
     "open": {(0, 0): "w", (1, 0): "n", (0, 1): "n", (1, 1): "n"},
     "blink": {(0, 1): "n", (1, 1): "n"},
@@ -244,7 +245,7 @@ def stand(
     c.part(lambda p: p.ellipse(28.5, 34.5 + by, 3, 4.5, "c"))
     c.part(lambda p: leg(p, 14, 37 + by, legs[1][0], legs[1][1] + by, False))
     c.part(lambda p: leg(p, 25, 37 + by, legs[3][0], legs[3][1] + by, False))
-    c.part(lambda p: head(p, 22, 15 + by + head_dy, eye, mouth))
+    c.part(lambda p: head(p, HEAD_AT[0], HEAD_AT[1] + by + head_dy, eye, mouth))
 
 
 def sit(
@@ -426,6 +427,21 @@ HELD_ANCHOR = (22, 21)  # the scruff of the neck in "held" frames: put the curso
 # Sprite pixels a planted paw slides back per walk loop. The app walks Kata forward as far per
 # loop (kata.sheet.walk_speed), so the paws stay put on the floor.
 STRIDE = 12
+# The tray image's side, in sprite pixels, used at 1:1. On Windows at 150% the tray slot is 24
+# screen pixels, and Qt passes a single 24-pixel image on unchanged. It would shrink a larger
+# image smoothly to fit, which blurs pixel art (M5 plan, step 4).
+ICON = 24
+
+
+def icon_box() -> tuple[int, int, int, int]:
+    """The tray image's box in idle's first frame, which stands with no bob: x, y, w, h.
+
+    An ICON-sided square centred on the head and its one-pixel outline, the odd pixel of margin
+    going right or below.
+    """
+    w, h = len(HEAD[0]) + 2, len(HEAD) + 2
+    assert w <= ICON and h <= ICON, "the head and its outline must fit in the tray image"
+    return HEAD_AT[0] - 1 - (ICON - w) // 2, HEAD_AT[1] - 1 - (ICON - h) // 2, ICON, ICON
 
 
 def build(root: Path) -> None:
@@ -436,6 +452,7 @@ def build(root: Path) -> None:
         "frame": {"w": FRAME, "h": FRAME},
         "ground_y": GROUND_Y,
         "facing": "right",
+        "icon": list(icon_box()),
         "animations": animations,
     }
     for row, (name, make, fps, loop) in enumerate(ANIMATIONS):

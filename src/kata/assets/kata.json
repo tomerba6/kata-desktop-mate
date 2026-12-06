@@ -6,6 +6,12 @@
   },
   "ground_y": 47,
   "facing": "right",
+  "icon": [
+    18,
+    11,
+    24,
+    24
+  ],
   "animations": {
     "idle": {
       "row": 0,

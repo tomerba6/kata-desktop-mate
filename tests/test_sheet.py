@@ -8,9 +8,17 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from kata.sheet import AnimationInfo, SheetInfo, read_sheet_info, walk_speed
+from kata.sheet import AnimationInfo, SheetInfo, parse_sheet_info, read_sheet_info, walk_speed
 
 EXPECTED = {"idle", "walk", "sit", "sleep", "happy", "held", "fall"}
+ANY_BOX = (0, 0, 1, 1)  # an icon box for made-up sheets, where it plays no part
+
+
+def raw_sheet() -> dict[str, object]:
+    """kata.json as plain JSON values, for tests that leave something out of it."""
+    text = files("kata").joinpath("assets", "kata.json").read_text(encoding="utf-8")
+    raw: dict[str, object] = json.loads(text)
+    return raw
 
 
 def test_every_behaviour_has_an_animation() -> None:
@@ -42,15 +50,38 @@ def test_todays_walk_moves_15_sprite_pixels_a_second(scale: int) -> None:
 def test_the_walk_speed_is_stride_times_fps_over_frames_times_scale() -> None:
     # Numbers that don't divide evenly, so a rounded or truncated division shows.
     walk = AnimationInfo(name="walk", row=1, frames=7, fps=12, loop=True, stride=10)
-    sheet = SheetInfo(image="any.png", frame_w=48, frame_h=48, ground_y=47, animations={"walk": walk})
+    sheet = SheetInfo(
+        image="any.png", frame_w=48, frame_h=48, ground_y=47, animations={"walk": walk}, icon=ANY_BOX
+    )
     assert walk_speed(sheet, 4) == pytest.approx(10 * 12 / 7 * 4)  # 68.57...
 
 
 def test_a_walk_without_a_stride_has_no_speed_to_give() -> None:
     walk = AnimationInfo(name="walk", row=1, frames=8, fps=10, loop=True)
-    sheet = SheetInfo(image="any.png", frame_w=48, frame_h=48, ground_y=47, animations={"walk": walk})
+    sheet = SheetInfo(
+        image="any.png", frame_w=48, frame_h=48, ground_y=47, animations={"walk": walk}, icon=ANY_BOX
+    )
     with pytest.raises(ValueError, match="stride"):
         walk_speed(sheet, 3)
+
+
+def test_the_tray_box_is_a_square_inside_the_frame() -> None:
+    info = read_sheet_info()
+    x, y, w, h = info.icon
+    assert w == h > 0
+    assert 0 <= x and x + w <= info.frame_w
+    assert 0 <= y and y + h <= info.frame_h
+
+
+def test_a_sheet_without_a_tray_box_says_so() -> None:
+    raw = raw_sheet()
+    del raw["icon"]
+    with pytest.raises(ValueError, match="`icon`"):
+        parse_sheet_info(raw)
+
+
+def test_parsing_kata_json_gives_what_reading_it_gives() -> None:
+    assert parse_sheet_info(raw_sheet()) == read_sheet_info()
 
 
 def test_sprite_facts_cannot_be_changed_after_loading() -> None:
@@ -75,6 +106,7 @@ def test_sheet_info_says_what_the_json_file_says() -> None:
     assert info.image == raw["image"]
     assert (info.frame_w, info.frame_h) == (raw["frame"]["w"], raw["frame"]["h"])
     assert info.ground_y == raw["ground_y"]
+    assert info.icon == tuple(raw["icon"])
     assert set(info.animations) == set(raw["animations"])
     for name, a in raw["animations"].items():
         anim = info.animations[name]
