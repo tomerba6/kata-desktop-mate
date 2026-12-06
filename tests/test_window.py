@@ -23,15 +23,15 @@ import random
 from collections.abc import Callable, Iterator
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
-from PySide6.QtGui import QMouseEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSize, Qt
+from PySide6.QtGui import QContextMenuEvent, QImage, QMouseEvent, QPixmap
+from PySide6.QtWidgets import QApplication, QMenu
 
 from kata.body import Body, PhysicsConfig
 from kata.brain import BehaviourConfig, Brain, Facing, State
 from kata.geometry import Rect, feet_bounds, mirrored_anchor, window_origin
 from kata.sheet import read_sheet_info, walk_speed
-from kata.sprites import load_frames
+from kata.sprites import load_frames, mirrored
 from kata.window import Desktop, PetWindow, to_rect
 
 type Point = tuple[float, float]
@@ -54,6 +54,8 @@ HOP_TICKS = math.ceil(HOP.frames / HOP.fps / TICK)  # 43 today: 8 frames at 12 f
 LEFT = Qt.MouseButton.LeftButton
 RIGHT = Qt.MouseButton.RightButton
 NO_BUTTON = Qt.MouseButton.NoButton
+BIG = 4  # the size the rescaling tests go to
+ON_TOP = Qt.WindowType.WindowStaysOnTopHint
 
 
 class Rig:
@@ -66,6 +68,8 @@ class Rig:
         start: Point = START,
         area: Rect = AREA,
         seed: int = 0,
+        *,
+        shown: bool = True,
     ) -> None:
         self.now = 10.0
         self.desktop = Desktop(area=area, screens=(area,))
@@ -82,7 +86,8 @@ class Rig:
             log=self.log,
         )
         self.window.clicked.connect(self.count_click)
-        self.window.show()
+        if shown:
+            self.window.show()
 
     def log(self, event: str, **fields: object) -> None:
         self.logged.append((event, fields))
@@ -110,9 +115,10 @@ class Rig:
         assert anchor is not None
         if self.facing() is Facing.LEFT:
             anchor = mirrored_anchor(anchor, SHEET)
+        scale = self.window.scale  # SCALE, unless a test rescaled the window
         return (
-            self.window.x() + anchor[0] * SCALE + SCALE // 2,
-            self.window.y() + anchor[1] * SCALE + SCALE // 2,
+            self.window.x() + anchor[0] * scale + scale // 2,
+            self.window.y() + anchor[1] * scale + scale // 2,
         )
 
     def states(self) -> list[tuple[object, object, object]]:
@@ -572,6 +578,142 @@ def test_a_click_while_falling_changes_nothing(kata: Rig) -> None:
     assert kata.states() == before  # no state line: the brain ignored it
     kata.run(22)  # the 32nd tick of the fall, as with no click
     assert (kata.window.pos(), kata.animation()) == (on_floor(611), "idle")
+
+
+# --- What the menu calls ----------------------------------------------------------------------
+
+
+def image(frame: QPixmap) -> QImage:
+    """A frame's pixels, in one format, so two frames compare by what they show."""
+    return frame.toImage().convertToFormat(QImage.Format.Format_ARGB32)
+
+
+def big_on_floor(x: int) -> QPoint:
+    """The window's top-left corner at BIG with the feet at column x on the floor."""
+    return QPoint(*window_origin((x, FLOOR), SHEET, BIG))
+
+
+def test_a_rescale_grows_kata_upwards_from_its_paws(kata: Rig) -> None:
+    kata.window.rescale(BIG)
+    size = QSize(SHEET.frame_w * BIG, SHEET.frame_h * BIG)
+    assert (kata.window.size(), kata.window.minimumSize(), kata.window.maximumSize()) == (size, size, size)
+    assert (kata.window.body.x, kata.window.body.y) == START  # the feet didn't move
+    assert kata.window.pos() == big_on_floor(611)
+    assert kata.window.isVisible()
+
+
+def test_after_a_rescale_both_facings_draw_the_frames_at_the_new_size(make: Callable[..., Rig]) -> None:
+    kata = make(behaviour=WALK_SOON, start=(WALK_ENDS.right, FLOOR))  # its walk will head left
+    kata.window.rescale(BIG)
+    big = load_frames(SHEET, BIG)
+    assert image(kata.window.frame()) == image(big["idle"][0])
+    kata.run(32 + 16)
+    assert (kata.animation(), kata.facing()) == ("walk", Facing.LEFT)
+    assert image(kata.window.frame()) == image(mirrored(big)["walk"][kata.window.animator.frame])
+
+
+def test_rescaled_mid_walk_kata_walks_on_at_the_sheet_s_speed_for_that_size(make: Callable[..., Rig]) -> None:
+    kata = make(behaviour=WALK_SOON)
+    kata.run(32 + 16)  # a quarter of a second into a walk, from the middle of the floor
+    assert kata.animation() == "walk"
+    facing, x = kata.facing(), kata.window.body.x
+    kata.window.rescale(BIG)
+    assert (kata.animation(), kata.facing(), kata.window.body.x) == ("walk", facing, x)
+    kata.run(64)
+    assert abs(kata.window.body.x - x) == walk_speed(SHEET, BIG)  # 60 px in a second, to the last bit
+    assert kata.window.pos() == big_on_floor(round(kata.window.body.x))
+
+
+def test_rescaled_at_the_screen_s_right_end_kata_stays_on_the_desktop(make: Callable[..., Rig]) -> None:
+    kata = make(start=(WALK_ENDS.right, FLOOR))
+    kata.window.rescale(BIG)
+    # At once, not on the next tick: the feet are pulled in to the right end at the new size.
+    assert kata.window.body.x == feet_bounds(AREA, SHEET, BIG).right
+    assert kata.window.x() + kata.window.width() == AREA.x + AREA.w
+    assert kata.window.y() == big_on_floor(611).y()
+
+
+def test_rescaled_mid_fall_kata_falls_on_and_lands_on_the_floor(kata: Rig) -> None:
+    above = lift(kata, 300)
+    kata.run(32)
+    kata.release(above)
+    kata.run(10)
+    kata.window.rescale(BIG)
+    assert kata.animation() == "fall"
+    kata.run(21)
+    assert kata.animation() == "fall"
+    kata.run(1)  # the 32nd tick of the fall, as at the old size
+    assert (kata.window.pos(), kata.animation()) == (big_on_floor(611), "idle")
+    assert kata.others()[-1] == "landed"
+
+
+def test_always_on_top_turns_off_and_on_with_the_window_still_shown(kata: Rig) -> None:
+    # Measured on the desktop (step 6 of M5): QWidget.setWindowFlag hides the window, which Kata
+    # would show as a blink. So the window must stay shown, with Qt's two records of its flags
+    # agreeing: the widget's, and its native window's.
+    window = kata.window
+    others = window.windowFlags() & ~ON_TOP
+    window.set_on_top(False)
+    assert (window.windowFlags(), window.windowHandle().flags()) == (others, others)
+    assert window.isVisible()
+    window.set_on_top(True)
+    assert (window.windowFlags(), window.windowHandle().flags()) == (others | ON_TOP, others | ON_TOP)
+    assert window.isVisible()
+
+
+def test_always_on_top_turned_off_before_the_first_show_holds_once_shown(app: QApplication) -> None:
+    kata = Rig(shown=False)  # as app.py builds it, with the settings read first
+    try:
+        kata.window.set_on_top(False)
+        kata.window.show()
+        assert not kata.window.windowFlags() & ON_TOP
+        assert not kata.window.windowHandle().flags() & ON_TOP
+    finally:
+        kata.window.close()
+
+
+def test_sit_sleep_and_carry_on_are_obeyed_at_once_and_logged(kata: Rig) -> None:
+    kata.window.sit()
+    assert (kata.animation(), kata.window.ordered) == ("sit", State.SIT)
+    kata.window.sleep()
+    assert (kata.animation(), kata.window.ordered) == ("sleep", State.SLEEP)
+    kata.window.carry_on()
+    assert (kata.animation(), kata.window.ordered) == ("idle", None)
+    assert kata.states() == [("idle", "sit", "right"), ("sit", "sleep", "right"), ("sleep", "idle", "right")]
+
+
+def test_a_pause_stops_a_walk_at_once_and_logs_it_and_unpausing_lets_kata_walk(
+    make: Callable[..., Rig],
+) -> None:
+    kata = make(behaviour=WALK_SOON, start=(WALK_ENDS.left, FLOOR))
+    kata.run(32 + 16)
+    assert kata.animation() == "walk"
+    kata.window.pause(True)
+    assert (kata.animation(), kata.window.brain.paused) == ("idle", True)
+    assert kata.states()[-1] == ("walk", "idle", "right")
+    x = kata.window.body.x
+    kata.run(64 * 2)  # WALK_SOON picks only walks after an idle: paused, Kata idles on
+    assert (kata.animation(), kata.window.body.x) == ("idle", x)
+    kata.window.pause(False)
+    assert not kata.window.brain.paused
+    kata.run(64)
+    assert kata.animation() == "walk"
+
+
+def test_a_right_click_on_kata_pops_up_the_menu_it_was_given_at_the_pointer(kata: Rig) -> None:
+    x, y = kata.scruff()
+    at = QPoint(round(x), round(y))
+    right_click = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, at - kata.window.pos(), at)
+    QApplication.sendEvent(kata.window, right_click)  # no menu given yet: nothing happens
+    menu = QMenu()
+    menu.addAction("Sit")
+    kata.window.menu = menu
+    QApplication.sendEvent(kata.window, right_click)
+    try:
+        # popup(), not exec(): exec() waits until the menu closes, popup() returns at once.
+        assert (menu.isVisible(), menu.pos()) == (True, at)
+    finally:
+        menu.close()
 
 
 @pytest.mark.slow

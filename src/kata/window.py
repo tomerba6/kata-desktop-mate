@@ -1,4 +1,4 @@
-"""Kata's desktop window: frameless, see-through, always on top, with no taskbar button.
+"""Kata's desktop window: frameless, see-through, on top unless told otherwise, with no taskbar button.
 
 PetWindow draws the animator's current frame, moves with Kata's body, and handles the mouse. Qt
 clears a translucent window to fully transparent before each paint, so there is no background to
@@ -28,11 +28,18 @@ nothing while Kata falls. Of two quick clicks, Qt sends the second as a double-c
 its press; QWidget's default handler passes that on to mousePressEvent, so it counts as a click
 like the first. Mouse tracking is on while the button is down: Qt delivers a move with
 no button down only to a window that tracks the mouse, and such a move means the release went to
-another window, so it counts as the release. Right-click opens a menu with Quit, the way out until
-the tray menu arrives in milestone 5.
+another window, so it counts as the release. A right-click pops up the menu the window was given
+(`menu`) at the pointer, and does nothing without one.
+
+What the menu calls. rescale() shows Kata at another whole-number size: frames cut at that size,
+the window resized, and the brain's walking speed set from the sheet. The feet stay where they
+are, so Kata grows or shrinks upwards from its paws; at a screen edge they are pulled in at once.
+set_on_top() turns always-on-top off or on with the window still shown. sit(), sleep(), carry_on()
+and pause() pass orders to the brain, and `ordered` says which order is in force.
 
 Events for KATA_LOG go to the `log` function: grab, release, landed and click, and a `state` line
-whenever the brain's state or facing changes (a turn at the end of a walk is from=walk to=walk).
+whenever the brain's state or facing changes (a turn at the end of a walk is from=walk to=walk),
+the menu's orders included.
 """
 
 from __future__ import annotations
@@ -59,10 +66,11 @@ from kata.geometry import (
     mirrored_anchor,
     window_origin,
 )
-from kata.sheet import SheetInfo
-from kata.sprites import mirrored
+from kata.sheet import SheetInfo, walk_speed
+from kata.sprites import load_frames, mirrored
 
 TICK_MS = 16  # about 60 Hz
+ON_TOP = Qt.WindowType.WindowStaysOnTopHint
 
 type Point = tuple[float, float]
 
@@ -109,21 +117,16 @@ class PetWindow(QWidget):
         desktop: Callable[[], Desktop],
         log: Log,
     ) -> None:
-        super().__init__(
-            None,
-            Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool,
-        )
+        super().__init__(None, Qt.WindowType.FramelessWindowHint | ON_TOP | Qt.WindowType.Tool)
         # See-through around the sprite, and shown without taking keyboard focus.
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setWindowTitle("Kata")  # never shown, but it lets tools find the window
-        self.setFixedSize(QSize(sheet.frame_w * scale, sheet.frame_h * scale))
         anchor = sheet.animations["held"].anchor
         if anchor is None:
             raise ValueError("the sprite sheet gives `held` no anchor, so there is nowhere to grip")
-        self.frames = {Facing.RIGHT: frames, Facing.LEFT: mirrored(frames)}
         self.sheet = sheet
-        self.scale = scale
+        self.use_frames(frames, scale)
         self.anchor = anchor
         self.body = body
         self.brain = brain
@@ -132,6 +135,7 @@ class PetWindow(QWidget):
         self.animator = Animator(sheet.animations, brain.animation)
         self.facing_shown = brain.facing
         self.grip: Grip | None = None  # while the left button is down on Kata
+        self.menu: QMenu | None = None
         self.place()
 
         self.clock = clock
@@ -139,6 +143,12 @@ class PetWindow(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(TICK_MS)
+
+    def use_frames(self, frames: dict[str, list[QPixmap]], scale: int) -> None:
+        """Draw these frames, cut at `scale`, facing either way, in a window of their size."""
+        self.frames = {Facing.RIGHT: frames, Facing.LEFT: mirrored(frames)}
+        self.scale = scale
+        self.setFixedSize(QSize(self.sheet.frame_w * scale, self.sheet.frame_h * scale))
 
     @property
     def carried(self) -> bool:
@@ -281,10 +291,65 @@ class PetWindow(QWidget):
         painter.drawPixmap(0, 0, self.frame())
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
-        menu = QMenu(self)
-        quit_action = menu.addAction("Quit")
-        quit_action.triggered.connect(QApplication.quit)
-        menu.exec(event.globalPos())
+        if self.menu is None:
+            super().contextMenuEvent(event)
+            return
+        self.menu.popup(event.globalPos())  # returns at once; exec() would wait for the menu to close
+
+    # --- What the menu calls ---
+
+    def rescale(self, scale: int) -> None:
+        """Show Kata at another whole-number size, growing or shrinking upwards from its paws.
+
+        Frames are cut at the new size, and the brain walks at the sheet's speed for it. Then Kata
+        lives a moment with no time in it: the feet stay put unless the window at the new size
+        would leave the desktop, and then they are pulled in, as on a tick when the bounds narrow.
+        The window is placed at once.
+        """
+        self.use_frames(load_frames(self.sheet, scale), scale)
+        self.brain.set_speed(walk_speed(self.sheet, scale))
+        self.live(0.0)
+        self.update()
+
+    def set_on_top(self, on: bool) -> None:
+        """Stay above other windows, or stop, with the window still shown and not taking focus.
+
+        QWidget.setWindowFlag would hide the window until it was shown again, and Kata would blink
+        (measured in M5). So the widget's own record of its flags is overridden, which tells
+        Windows nothing, and its native window, once there is one, is given the same flags: Qt
+        then raises or lowers it in place, keeping its other styles.
+        """
+        flags = (self.windowFlags() | ON_TOP) if on else (self.windowFlags() & ~ON_TOP)
+        self.overrideWindowFlags(flags)
+        handle = self.windowHandle()
+        if handle is not None:  # None until first shown, and showing it then uses the flags above
+            handle.setFlags(flags)
+
+    @property
+    def ordered(self) -> State | None:
+        """The order in force, SIT or SLEEP, or None while Kata follows its own routine."""
+        return self.brain.ordered
+
+    def sit(self) -> None:
+        """Sit until clicked, grabbed or told otherwise."""
+        self.obey(self.brain.sit)
+
+    def sleep(self) -> None:
+        """Sleep until clicked, grabbed or told otherwise."""
+        self.obey(self.brain.sleep)
+
+    def carry_on(self) -> None:
+        """End the order in force, if any: Kata stands idle and goes back to its own routine."""
+        self.obey(self.brain.carry_on)
+
+    def pause(self, paused: bool) -> None:
+        """Stop wandering, or wander again. A walk in progress stops at once."""
+        self.obey(lambda: self.brain.pause(paused))
+
+    def obey(self, order: Callable[[], None]) -> None:
+        """Pass an order to the brain, and play what it chose straight away."""
+        self.think(order)
+        self.follow_brain()
 
 
 def pointer(event: QMouseEvent) -> Point:

@@ -13,8 +13,9 @@ the primary screen's floor. The floor is the first row below the area Qt says wi
 top of the taskbar, or the screen's bottom edge when the taskbar auto-hides, since Qt then counts
 the whole screen as usable. The window is handed the body, a brain (the default behaviour, the
 sheet's walking speed at SCALE, and a random.Random seeded by the OS), the clock, Qt's desktop and
-a log function. With KATA_LOG=1 in the environment, the log prints where Kata was placed and, from
-then on, each grab, release, landing, click and change of state.
+a log function, and then a menu for a right-click on Kata that holds Quit. With KATA_LOG=1 in the
+environment, the log prints where Kata was placed and, from then on, each grab, release, landing,
+click and change of state.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QStandardPaths
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMenu
 
 from kata.body import Body, PhysicsConfig
 from kata.brain import BehaviourConfig, Brain
@@ -73,6 +74,8 @@ def main() -> None:
         desktop=qt_desktop,
         log=log,
     )
+    window.menu = QMenu()  # a right-click on Kata: Quit, until the tray menu arrives
+    window.menu.addAction("Quit").triggered.connect(QApplication.quit)
     window.show()
 
     placed = window.geometry()
