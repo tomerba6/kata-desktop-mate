@@ -19,7 +19,7 @@ Kata is a pixel-art fox that lives on the Windows desktop. This brief is the roa
 - [x] M2 Pick up, carry, drop
 - [x] M3 Wander, sit, sleep
 - [x] M4 React to a click
-- [ ] M5 Tray menu and settings
+- [x] M5 Tray menu and settings
 - [ ] M6 Start with Windows
 - [ ] M7 Stand on windows
 - [ ] M8 Package and polish
@@ -41,7 +41,7 @@ If a session gets long, start a new one; the plan file carries the state.
 
 ## What already exists
 
-See the "What's here" table in [README.md](README.md). Sprite facts (frame counts, fps, ground line, the `held` anchor, the walk's stride) are in `src/kata/assets/kata.json`; the file layout and architecture rules are in `CLAUDE.md`.
+See the "What's here" table in [README.md](README.md). Sprite facts (frame counts, fps, ground line, the `held` anchor, the walk's stride, the tray image's box) are in `src/kata/assets/kata.json`; the file layout and architecture rules are in `CLAUDE.md`.
 
 ## Milestones
 
@@ -88,30 +88,13 @@ Done. The plan, with its decisions and what was measured on the way: [docs/plans
 
 **Goal:** control Kata without a terminal, and keep choices between runs.
 
-**Build**
+Done. The plan, with its decisions, what was measured on the way and what was left open (a second screen, unchecked): [docs/plans/2026-12-06-m5-tray.md](docs/plans/2026-12-06-m5-tray.md). The choices this brief left open:
 
-- `QSystemTrayIcon` with a `QMenu`: Pause wandering, Sit, Sleep, Size (2x, 3x, 4x), Always on top, Start with Windows (disabled until M6), Quit. Right-clicking Kata opens the same menu.
-- The tray image is Kata's head cropped from the first `idle` frame.
-- `app.setQuitOnLastWindowClosed(False)`, so the app lives in the tray.
-- `Settings` dataclass saved as JSON. `settings.py` has no Qt: it loads from and saves to a path it is given, and `app.py` builds that path from `QStandardPaths.StandardLocation.AppConfigLocation`. Loaded at start. The file carries a `version`: a missing file, a broken file or another version means defaults, and in a readable file a single bad value falls back to its own default without losing the rest. Changing size rebuilds the frames.
-- One running copy only, using a named mutex (`CreateMutexW`, in `platform/windows.py`). Not `QLockFile`: a killed Kata leaves its lock file behind, and if Windows has meanwhile given its process id to another running Python, a new Kata can take that file for a live one. Windows lets go of a mutex however its process ends (M5 plan, step 5).
-- A crash log in `crashlog.py`, no Qt: a `sys.excepthook` that appends a timestamped traceback to `crash.log` in the settings folder, then hands the crash on to the previous hook. It never raises itself. The path and the clock are passed in, and `app.py` installs it. From M6 Kata runs under `pythonw.exe` with no console, so without this a crash would leave no trace.
-
-**Check by hand**
-
-- The tray icon appears (look in the overflow arrow too). Each menu item does what it says.
-- Change the size, quit, start again: the size is kept.
-- Starting a second copy does not add a second fox.
-
-**Tests**
-
-- Settings round-trip; defaults on a missing file; defaults on a corrupt file; defaults on another version; one bad value keeps the others. Use pytest's `tmp_path`.
-- Crash log: an entry has the time and the full traceback, entries append, a failed write is swallowed, and the previous hook still runs.
-- Property test: any valid `Settings` comes back unchanged after a save and a load.
-
-**Watch out**
-
-- Check how PySide6 reports an exception raised inside a slot or a timer callback before relying on `sys.excepthook` to catch it.
+- Pause wandering stops walks only: Kata still idles, sits, naps and hops. Sit and Sleep from the menu last until a click, and are not saved. Size, pause and always-on-top are saved in `%LOCALAPPDATA%\Kata\settings.json` on every change.
+- One copy is kept by a named mutex, not a `QLockFile`, which a killed Kata leaves behind naming a process id that Windows may give to another Python.
+- An uncaught error, in a timer or an event handler alike (PySide6 passes both to `sys.excepthook`), is appended to `crash.log` once, and then Kata quits with exit code 1, rather than repeating the error on every tick.
+- Always on top is turned off and on through the window's `QWindow`: `QWidget.setWindowFlag` hides the window to change it, and Kata would blink.
+- The tray image is one 24-pixel crop at 1:1, sized for 150% (see M8).
 
 ### M6 Start with Windows
 
@@ -176,6 +159,7 @@ Done. The plan, with its decisions and what was measured on the way: [docs/plans
 - A PyInstaller build with no console window that includes `kata/assets`. Start with a one-folder build. Take the exact flags from the current PyInstaller documentation, and confirm the `importlib.resources` loading in `sheet.py` and `sprites.py` works in the built exe.
 - Autostart stores the exe path when running packaged.
 - Crisp pixels at 125% and 150% display scaling: a pure, tested function chooses the scale so each sprite pixel covers a whole number of device pixels at the screen's `devicePixelRatio()`.
+- The tray image too. Since M5 it is one 24x24 crop of the sheet at 1:1, sized for 150%, where the tray slot is 24 pixels. That it lands one sprite pixel per screen pixel there is inferred, not measured. At other scalings Windows resizes it. At 150% Qt asks the icon for 36 pixels, and given a larger image it picks that one and shrinks it smoothly (M5 plan, step 4).
 - Hide Kata while a fullscreen app is in front. Slow the tick while asleep.
 - A release workflow: a `v*` tag runs the checks, builds the PyInstaller exe on `windows-latest`, zips it and publishes it as a GitHub Release. CI also builds the package on every push without publishing it, so a broken build shows up before the tag does.
 - A `CHANGELOG.md` in the Keep a Changelog format, with a "Known limitations" section (an unsigned exe, Windows only).
