@@ -117,6 +117,15 @@ def outline_colour() -> tuple[int, int, int]:
     return colour
 
 
+def first_visible(windows: list[tuple[int, bool]]) -> int | None:
+    """Of (handle, visible) pairs, listed from the top down, the first visible handle.
+
+    Naming the app "Kata" gives Qt's untitled windows, such as a menu's, Kata's title too, and
+    they stay hidden until used. So Kata is the visible window with that title.
+    """
+    return next((hwnd for hwnd, visible in windows if visible), None)
+
+
 def inside_repo(path: Path) -> bool:
     return path.resolve().is_relative_to(ROOT)
 
@@ -155,8 +164,9 @@ if sys.platform == "win32":
     # Handles are pointer-sized; without these declarations ctypes would cut them to 32 bits.
     user32.SetProcessDpiAwarenessContext.argtypes = [wintypes.HANDLE]
     user32.SetProcessDpiAwarenessContext.restype = wintypes.BOOL
-    user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
-    user32.FindWindowW.restype = wintypes.HWND
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
+    user32.EnumWindows.restype = wintypes.BOOL
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
     user32.IsWindowVisible.restype = wintypes.BOOL
     user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
@@ -194,18 +204,32 @@ if sys.platform == "win32":
     def set_dpi_aware() -> None:
         user32.SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
 
+    def title_of(hwnd: int) -> str:
+        title = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(hwnd, title, 256)
+        return title.value
+
+    def windows_titled(wanted: str) -> list[tuple[int, bool]]:
+        """Every top-level window with this exact title, from the top down, and whether it shows."""
+        found: list[tuple[int, bool]] = []
+
+        def each(hwnd: int, _: int) -> bool:
+            if title_of(hwnd) == wanted:
+                found.append((hwnd, bool(user32.IsWindowVisible(hwnd))))
+            return True  # keep going
+
+        user32.EnumWindows(WNDENUMPROC(each), 0)
+        return found
+
     def find_kata() -> int | None:
-        hwnd: int | None = user32.FindWindowW(None, TITLE)
-        return hwnd if hwnd and user32.IsWindowVisible(hwnd) else None
+        return first_visible(windows_titled(TITLE))
 
     def describe(hwnd: int | None) -> str:
         if not hwnd:
             return "none"
-        title = ctypes.create_unicode_buffer(256)
-        user32.GetWindowTextW(hwnd, title, 256)
         cls = ctypes.create_unicode_buffer(256)
         user32.GetClassNameW(hwnd, cls, 256)
-        return f'0x{hwnd:x} "{title.value}" ({cls.value})'
+        return f'0x{hwnd:x} "{title_of(hwnd)}" ({cls.value})'
 
     def window_pid(hwnd: int) -> int:
         pid = wintypes.DWORD()

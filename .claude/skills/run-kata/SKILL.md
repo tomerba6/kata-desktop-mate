@@ -16,7 +16,8 @@ synthetic input, ever.
 - When asked to run, start, stop or look at Kata.
 
 What stays with the user: how the art looks (including the unevenness at 150%), whether the
-animation plays smoothly, the right-click menu, and anything on a second monitor.
+animation plays smoothly, the tray icon, the menu (from the tray or a right-click on Kata), and
+anything on a second monitor.
 
 ## Commands (PowerShell, from the repo root)
 
@@ -30,8 +31,16 @@ LOG and PNG must be outside the repo; the tool refuses repo paths. Put them in t
 ```
 
 - `--launch LOG` starts `python -m kata` with `KATA_LOG=1` and no console window, waits for the
-  window, then reports. Kata keeps running after the tool exits, and keeps writing to LOG:
+  window, then reports. Kata starts with the saved settings (below), keeps running after the
+  tool exits, and keeps writing to LOG:
+  - first a `settings` line: `scale`, `paused`, `on_top`, and `fallbacks`, which is `none` when
+    `settings.json` was read whole, `missing` when there is none yet, another reason word for a
+    file it couldn't use, or the fields that fell back to their defaults;
   - a `grab`, `release`, `landed` or `click` line each time it is handled;
+  - a `menu` line for each pick from the menu: `item` (`pause`, `sit`, `sleep`, `2x`, `3x`, `4x`,
+    `on-top` or `quit`) and `checked`, the tick the pick asked for. It comes before any `state`
+    line the pick causes. Closing the menu without a pick logs nothing;
+  - `settings-not-saved error=<exception>` if a change couldn't be saved; it stays in effect;
   - a `state` line (`from`, `to`, `facing`, `feet`) whenever its state or facing changes. A turn
     mid-walk is `from=walk to=walk`. A state picked again, such as idle after idle, gets no line.
 
@@ -47,7 +56,14 @@ LOG and PNG must be outside the repo; the tool refuses repo paths. Put them in t
   - a click that woke a nap is a `click` line followed by `state from=sleep to=idle`, with no hop;
   - a click mid-hop, or while Kata is held or falling, gets a `click` line and no `state` line;
   - each line reads the clock as it is written, so a `click` and the `state` line it causes can
-    be a millisecond or two apart. Pair them within a few milliseconds, not by equal times.
+    be a millisecond or two apart. Pair them within a few milliseconds, not by equal times;
+  - while paused, no `to=walk` line; an ordered Sit or Sleep (`menu item=sit checked=True`) holds
+    until a `click`, a `grab` or another pick, and a click on it gives the same lines as above;
+  - Quit is `menu item=quit checked=False`, the last line. Before saying Kata has quit, find
+    that line and check that no `python -m kata` process is left: with Always on top off a window
+    can hide Kata, and an auto-hidden taskbar its tray icon, while Kata runs on.
+- A second copy: run `python -m kata` with `KATA_LOG=1` while Kata runs. It prints one line,
+  `already-running`, and exits with code 0 in well under a second, before making any window.
 - `--capture PNG` saves the capture, and the outline it found as `<name>-outline.png`. Read
   both PNGs to see them.
 - `--cpu SECONDS` adds a `cpu` line after the report: the CPU time Kata used over that many
@@ -64,9 +80,9 @@ by the scale (1.5 at 150%).
 | `focus` | The foreground window before the launch and after it (`--launch` only) | `kept` |
 | `log` | Kata's KATA_LOG lines (`--launch` only) | `placed` with feet y = area y + height |
 | `window` | Handle, title, Qt window class, process id | found |
-| `styles` | Bits decoded from the window's style and extended style | caption no, border no, tool window yes, topmost yes, layered yes, app window no |
+| `styles` | Bits decoded from the window's style and extended style | caption no, border no, tool window yes, topmost yes (no once Always on top is unticked), layered yes, app window no |
 | `taskbar button` | Worked out from the tool window and app window bits | no |
-| `rect` | The window's rectangle, physical and in Qt units | 216x216 physical, 144x144 Qt at scale 1.5 |
+| `rect` | The window's rectangle, physical and in Qt units | the 48-pixel frame x the size x the screen scale: at 150%, 144, 216 and 288 physical (96, 144 and 192 Qt) at 2x, 3x and 4x |
 | `monitor`, `work area` | The screen and the part windows may use; the work area's bottom is the floor row | equal when the taskbar auto-hides |
 | `outline` | Pixels of Kata's outline colour inside its rect, and in the margin | thousands inside, 0 in the margin |
 | `see-through pixel` | Which window a click just inside Kata's top-left corner reaches, as Windows hit-tests it | the window behind Kata, not Kata |
@@ -80,6 +96,16 @@ measures.
 
 ## Gotchas
 
+- **Finding Kata:** the app is named "Kata", so Qt gives its untitled windows, such as its menu,
+  the title "Kata" too. The tool takes the first visible window with that title from the top
+  down. A report made while Kata's menu is open describes the menu, so close it first.
+- **Settings carry over:** Kata starts with what `%LOCALAPPDATA%\Kata\settings.json` says, the
+  last run's menu choices. Read the `settings` line, or the file, before expecting 3x, wandering
+  and on top. The same folder holds `crash.log`, which exists only if Kata has crashed.
+- **What hides Kata from a capture:** with Always on top off, a window in front of Kata leaves
+  `outline` at 0 and `floor` unmeasured. An auto-hidden taskbar, sliding up while the user is at
+  the tray, covers the paws: at 150% the `floor` gap reads 72, the taskbar's height. Neither
+  means Kata is in the wrong place.
 - **DPI:** the tool makes itself per-monitor DPI-aware before reading any coordinate, so Windows
   reports physical pixels. At 150%, Qt's fractional placement rounds: 579 Qt became 869
   physical, not 868.5. Expect differences of up to 1 px.

@@ -4,7 +4,8 @@ Most tests steer the brain with Scripted, a random.Random whose random() returns
 test lists. Random.uniform and the weighted Random.choices both draw through random() (checked in
 CPython 3.14's source), so the brain's own calls run unchanged. The brain draws, in order: a time
 for each state it enters (a fraction of the way through that state's range), a weighted pick when
-a state's time is up, and a coin when a walk starts (below 0.5 heads right). A hop draws nothing.
+a state's time is up, and a coin when a walk starts (below 0.5 heads right). A hop or an order
+(sit or sleep until told otherwise) draws nothing.
 
 The tests' BehaviourConfig is their own, so tuning the app's defaults doesn't break them. Its times
 are exact in binary, so the expected times are exact too. The seeded runs at the end use the
@@ -272,12 +273,25 @@ def quiet_since(event: str, *draws: float) -> Brain:
         b.released(0.0)
         b.landed()
         return b
+    if event == "order":
+        b = brain(0.0, *draws)
+        run(b, 1.0)
+        b.sit()  # the order restarts the spell; the fall that ends it doesn't
+        b.released(0.0)
+        b.landed()
+        return b
+    if event == "carry on":
+        b = brain(0.0, *draws)
+        b.sleep()
+        run(b, 100.0)  # the spell grows during an order
+        b.carry_on()  # and restarts when it ends
+        return b
     b = asleep(*draws)
     run(b, 45.375)  # the nap ends
     return b
 
 
-@pytest.mark.parametrize("event", ["start", "click", "grab", "nap"])
+@pytest.mark.parametrize("event", ["start", "click", "grab", "order", "carry on", "nap"])
 def test_the_quiet_spell_counts_from_zero(event: str) -> None:
     b = quiet_since(event, *SHORT_OF_A_NAP)
     run(b, 15.75)
@@ -462,14 +476,17 @@ def test_a_click_while_held_or_falling_changes_nothing(make: Callable[[], Brain]
     assert snapshot(b) == before
 
 
-def test_a_click_while_falling_does_not_restart_the_quiet_spell() -> None:
+@pytest.mark.parametrize("event", [Brain.clicked, Brain.sit, Brain.sleep])
+def test_a_click_or_an_order_while_falling_does_not_restart_the_quiet_spell(
+    event: Callable[[Brain], None],
+) -> None:
     b = brain(0.0, 0.0, pick(State.SIT, CONFIG.after_idle), 0.9375)
     run(b, 2.0)  # 2 s of quiet
     b.released(0.0)  # the floor drops away
-    b.clicked()
+    event(b)
     b.landed()  # idle for 2.25 s, then a sit of 5.75 + 0.9375 x 6.75 = 12.078125 s
     run(b, 2.25 + 12.078125)  # the sit ends with 16.328125 s of quiet: a nap
-    assert b.state is State.SLEEP  # restarted by the click, the spell would be 14.328125 s
+    assert b.state is State.SLEEP  # restarted by the event, the spell would be 14.328125 s
 
 
 def test_a_grab_mid_hop_cancels_it_and_after_the_fall_kata_stands_idle() -> None:
@@ -542,10 +559,217 @@ def test_standing_still_at_an_edge_turns_nothing() -> None:
     assert b.facing is Facing.RIGHT
 
 
+def test_a_new_speed_takes_effect_at_once_mid_walk() -> None:
+    b = walking_left()
+    b.set_speed(60.0)
+    assert (b.walk_speed, b.walk_velocity) == (60.0, -60.0)
+    standing = brain()
+    standing.set_speed(60.0)
+    assert standing.walk_speed == 0.0
+
+
+# --- Pausing: no walks --------------------------------------------------------------------------
+
+NO_WALK_AFTER_IDLE: Weights = ((State.SIT, 1.0), (State.IDLE, 1.0))  # CONFIG's, less the walk
+NO_WALK_AFTER_SIT: Weights = ((State.IDLE, 1.0),)
+
+
+def paused(*draws: float) -> Brain:
+    b = brain(*draws)
+    b.pause(True)
+    return b
+
+
+def test_kata_starts_unpaused_with_no_order() -> None:
+    b = brain()
+    assert (b.paused, b.ordered) == (False, None)
+
+
+@pytest.mark.parametrize("after", [State.SIT, State.IDLE])
+def test_paused_the_pick_after_idle_leaves_walking_out(after: State) -> None:
+    draw = pick(after, NO_WALK_AFTER_IDLE)
+    unpaused = brain(0.0, draw, 0.5, RIGHTWARD)
+    run(unpaused, 2.25)
+    assert unpaused.state is not after  # among all the weights, the same draw picks another state
+    b = paused(0.0, draw, 0.5)
+    run(b, 2.25)
+    span = {State.SIT: CONFIG.sit_time, State.IDLE: CONFIG.idle_time}
+    assert (b.state, b.time_left, b.paused) == (after, along(span[after], 0.5), True)
+
+
+def test_paused_a_sit_is_always_followed_by_idle() -> None:
+    b = paused(0.0, pick(State.SIT, NO_WALK_AFTER_IDLE), 0.0, pick(State.WALK, CONFIG.after_sit), 0.5)
+    run(b, 2.25 + 5.75)
+    assert (b.state, b.time_left) == (State.IDLE, along(CONFIG.idle_time, 0.5))
+
+
+def test_paused_with_nothing_but_a_walk_to_pick_kata_idles_and_draws_no_pick() -> None:
+    only_walks = dataclasses.replace(CONFIG, after_idle=((State.WALK, 1.0),))
+    b = Brain(only_walks, SPEED, Scripted(0.0, 0.5))
+    b.pause(True)
+    run(b, 2.25)
+    assert (b.state, b.time_left) == (State.IDLE, along(CONFIG.idle_time, 0.5))  # 0.5: the idle's time
+
+
+@pytest.mark.parametrize("make", [walking, walking_left])
+def test_pausing_mid_walk_stands_kata_idle_at_once(make: Callable[[], Brain]) -> None:
+    b = make()  # its next draw, the idle's time, is 0.0
+    facing = b.facing
+    b.pause(True)
+    assert snapshot(b) == (State.IDLE, facing, 0.0, 2.25)
+    assert b.walk_velocity == 0.0
+
+
+@pytest.mark.parametrize("make", [idling, sitting, asleep, hopping, held, falling])
+def test_pausing_changes_nothing_but_a_walk(make: Callable[[], Brain]) -> None:
+    b = make()
+    before = snapshot(b)
+    b.pause(True)
+    assert snapshot(b) == before
+
+
+def test_unpausing_lets_walks_come_back() -> None:
+    b = paused(0.0, pick(State.WALK, CONFIG.after_idle), 0.5, RIGHTWARD)
+    b.pause(False)
+    run(b, 2.25)
+    assert (b.state, b.paused) == (State.WALK, False)
+
+
+TWO_ROUNDS_PAUSED = (
+    0.0,  # idle 2.25
+    pick(State.SIT, NO_WALK_AFTER_IDLE),
+    0.0,  # sit 5.75
+    pick(State.IDLE, NO_WALK_AFTER_SIT),
+    0.0,  # idle 2.25
+    pick(State.SIT, NO_WALK_AFTER_IDLE),
+    0.0,  # sit 5.75, ending at 16 s
+)
+
+
+def test_paused_kata_still_sits_and_naps_after_the_quiet_spell() -> None:
+    b = paused(*TWO_ROUNDS_PAUSED, 0.5)
+    run(b, 16.0)
+    assert (b.state, b.time_left) == (State.SLEEP, 45.375)
+
+
+def test_paused_kata_still_hops_and_goes_back_to_what_it_was_doing() -> None:
+    b = sitting()
+    b.pause(True)
+    before = snapshot(b)
+    b.clicked()
+    assert b.state is State.HAPPY
+    b.finished()
+    assert snapshot(b) == before
+
+
+def test_a_hop_that_interrupted_a_walk_ends_in_idle_if_paused_meanwhile() -> None:
+    b = walking()  # its next draw, the idle's time, is 0.0
+    b.clicked()
+    b.pause(True)
+    assert b.state is State.HAPPY  # the hop plays on
+    b.finished()
+    assert snapshot(b) == (State.IDLE, Facing.RIGHT, 0.0, 2.25)
+
+
+# --- Orders: sit or sleep until told otherwise --------------------------------------------------
+
+ORDERS = [(Brain.sit, State.SIT), (Brain.sleep, State.SLEEP)]
+type Order = Callable[[Brain], None]
+
+
+@pytest.mark.parametrize(("order", "state"), ORDERS)
+@pytest.mark.parametrize("make", [idling, walking, walking_left, sitting, asleep])
+def test_an_order_holds_until_told_otherwise(make: Callable[[], Brain], order: Order, state: State) -> None:
+    b = make()
+    facing = b.facing
+    order(b)
+    assert snapshot(b) == (state, facing, 0.0, math.inf)
+    assert (b.ordered, b.animation, b.walk_velocity) == (state, state.value, 0.0)
+    run(b, 10_000.0)
+    assert (b.state, b.ordered, b.facing, b.time_left) == (state, state, facing, math.inf)
+
+
+@pytest.mark.parametrize("order", [Brain.sit, Brain.sleep])
+def test_an_order_draws_nothing_from_the_random(order: Order) -> None:
+    b = brain(0.25, 0.5)  # the first idle's time, then the time of the idle after the order
+    order(b)
+    b.carry_on()
+    assert (b.state, b.time_left) == (State.IDLE, along(CONFIG.idle_time, 0.5))
+
+
+def test_a_click_wakes_an_ordered_sleep_into_idle_with_no_hop() -> None:
+    b = brain(0.0, 0.5)
+    b.sleep()
+    run(b, 100.0)
+    b.clicked()
+    assert snapshot(b) == (State.IDLE, Facing.RIGHT, 0.0, along(CONFIG.idle_time, 0.5))
+    assert b.ordered is None
+
+
+def test_a_click_on_an_ordered_sit_hops_then_kata_carries_on_from_idle() -> None:
+    b = walking_left()  # its next draw, the idle's time, is 0.0
+    b.sit()
+    run(b, 100.0)
+    b.clicked()
+    assert snapshot(b) == (State.HAPPY, Facing.LEFT, 0.0, math.inf)
+    assert b.ordered is None
+    b.finished()
+    assert snapshot(b) == (State.IDLE, Facing.LEFT, 0.0, 2.25)  # not back on the sit
+
+
+@pytest.mark.parametrize("order", [Brain.sit, Brain.sleep])
+def test_a_grab_ends_an_order_and_kata_lands_idle(order: Order) -> None:
+    b = brain(0.0, 0.5)
+    order(b)
+    b.grabbed()
+    assert (b.state, b.ordered) == (State.HELD, None)
+    b.released(0.0)
+    b.landed()
+    assert (b.state, b.ordered, b.time_left) == (State.IDLE, None, along(CONFIG.idle_time, 0.5))
+
+
+def test_a_new_order_replaces_the_one_in_force() -> None:
+    b = brain()
+    b.sit()
+    run(b, 5.0)
+    b.sleep()
+    assert (snapshot(b), b.ordered) == ((State.SLEEP, Facing.RIGHT, 0.0, math.inf), State.SLEEP)
+    b.sit()
+    assert (b.state, b.ordered) == (State.SIT, State.SIT)
+
+
+@pytest.mark.parametrize("order", [Brain.sit, Brain.sleep])
+def test_carrying_on_ends_an_order_in_idle(order: Order) -> None:
+    b = walking_left()  # its next draw, the idle's time, is 0.0
+    order(b)
+    run(b, 100.0)
+    b.carry_on()
+    assert snapshot(b) == (State.IDLE, Facing.LEFT, 0.0, 2.25)
+    assert b.ordered is None
+
+
+@pytest.mark.parametrize("make", [idling, walking, sitting, asleep, hopping, held, falling])
+def test_carrying_on_with_no_order_changes_nothing(make: Callable[[], Brain]) -> None:
+    b = make()
+    before = snapshot(b)
+    b.carry_on()
+    assert snapshot(b) == before
+
+
+@pytest.mark.parametrize("order", [Brain.sit, Brain.sleep])
+@pytest.mark.parametrize("make", [hopping, held, falling])
+def test_orders_while_hopping_held_or_falling_change_nothing(make: Callable[[], Brain], order: Order) -> None:
+    b = make()
+    before = snapshot(b)
+    order(b)
+    assert (snapshot(b), b.ordered) == (before, None)
+
+
 # --- Any sequence of events ----------------------------------------------------------------------
 
 SHEET = read_sheet_info()
 GROUND = (State.IDLE, State.WALK, State.SIT, State.SLEEP)
+BUSY = (State.HAPPY, State.HELD, State.FALL)  # orders and clicks mean nothing in these
 
 
 def longest(config: BehaviourConfig, state: State) -> float:
@@ -553,7 +777,7 @@ def longest(config: BehaviourConfig, state: State) -> float:
 
 
 class BrainMachine(RuleBasedStateMachine):
-    """Random sequences of updates and of what the window tells the brain.
+    """Random sequences of updates, of what the window tells the brain, and of menu picks.
 
     An Animator over the real sheet stands in for the window's, wired the way PetWindow wires it:
     it plays the brain's animation, advances on each update, and when it reports finished, the
@@ -565,7 +789,11 @@ class BrainMachine(RuleBasedStateMachine):
         self.brain = Brain(CONFIG, SPEED, random.Random(0))
         self.animator = Animator(SHEET.animations, self.brain.animation)
         self.held = False
-        self.interrupted: Snapshot | None = None  # what the hop playing now interrupted
+        self.paused = False
+        self.speed = SPEED
+        self.order: State | None = None  # the order in force, as the menu sent it
+        # What the hop playing now interrupted, and whether that was an order.
+        self.interrupted: tuple[Snapshot, bool] | None = None
 
     @initialize(seed=st.integers(0, 2**32 - 1))
     def seed(self, seed: int) -> None:
@@ -586,13 +814,19 @@ class BrainMachine(RuleBasedStateMachine):
             self.brain.finished()
             self.show()
             assert self.interrupted is not None  # only the hop is a one-shot
-            assert snapshot(self.brain) == self.interrupted  # back to what the hop interrupted
+            before, ordered = self.interrupted
+            if ordered or (self.paused and before[0] is State.WALK):
+                # An ordered sit is over, and a paused Kata doesn't walk on: a fresh idle.
+                assert (self.brain.state, self.brain.elapsed) == (State.IDLE, 0.0)
+            else:
+                assert snapshot(self.brain) == before  # back to what the hop interrupted
             self.interrupted = None
 
     @rule()
     def grabbed(self) -> None:
         self.brain.grabbed()
         self.held = True
+        self.order = None
         self.interrupted = None  # a grab cancels a hop
         self.show()
 
@@ -600,6 +834,7 @@ class BrainMachine(RuleBasedStateMachine):
     def released(self, vx: float) -> None:
         self.brain.released(vx)
         self.held = False
+        self.order = None
         self.interrupted = None  # and so does a fall
         self.show()
 
@@ -611,14 +846,55 @@ class BrainMachine(RuleBasedStateMachine):
     @rule()
     def clicked(self) -> None:
         before = snapshot(self.brain)
+        ordered = self.order is not None
         self.brain.clicked()
         if self.brain.state is State.HAPPY and before[0] is not State.HAPPY:
-            self.interrupted = before
+            self.interrupted = (before, ordered)
+        self.order = None  # a click ends any order: orders are never in force while busy
         self.show()
+
+    @rule(paused=st.booleans())
+    def pause(self, paused: bool) -> None:
+        self.brain.pause(paused)
+        self.paused = paused
+        self.show()
+
+    @rule(order=st.sampled_from([State.SIT, State.SLEEP]))
+    def ordered(self, order: State) -> None:
+        busy = self.brain.state in BUSY
+        if order is State.SIT:
+            self.brain.sit()
+        else:
+            self.brain.sleep()
+        if not busy:
+            self.order = order
+        self.show()
+
+    @rule()
+    def carry_on(self) -> None:
+        self.brain.carry_on()
+        self.order = None
+        self.show()
+
+    @rule(speed=st.floats(1, 300))
+    def new_speed(self, speed: float) -> None:
+        self.brain.set_speed(speed)
+        self.speed = speed
 
     @invariant()
     def the_animation_is_one_the_sheet_has(self) -> None:
         assert self.brain.animation in SHEET.animations
+
+    @invariant()
+    def a_paused_kata_never_walks(self) -> None:
+        if self.paused:
+            assert self.brain.state is not State.WALK
+
+    @invariant()
+    def an_order_holds_until_a_click_a_grab_a_fall_or_another_order(self) -> None:
+        assert self.brain.ordered is self.order
+        if self.order is not None:
+            assert (self.brain.state, self.brain.time_left) == (self.order, math.inf)
 
     @invariant()
     def happy_only_while_the_hop_plays(self) -> None:
@@ -634,13 +910,13 @@ class BrainMachine(RuleBasedStateMachine):
     @invariant()
     def no_state_outlasts_its_range(self) -> None:
         state = self.brain.state
-        if state in GROUND:
+        if state in GROUND and self.order is None:  # an order has no end
             assert 0.0 <= self.brain.elapsed <= longest(CONFIG, state)
             assert self.brain.time_left >= 0.0
 
     @invariant()
     def it_walks_only_while_walking(self) -> None:
-        assert self.brain.walk_speed == (SPEED if self.brain.state is State.WALK else 0.0)
+        assert self.brain.walk_speed == (self.speed if self.brain.state is State.WALK else 0.0)
 
 
 test_any_sequence_of_events = pytest.mark.slow(BrainMachine.TestCase)

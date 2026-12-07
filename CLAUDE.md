@@ -4,7 +4,7 @@ A pixel-art desktop pet for Windows 10/11. Python 3.14+, PySide6 (Qt 6 Widgets).
 
 ## Commands (PowerShell, from the repo root)
 
-- Run the app: `.venv\Scripts\python -m kata` (right-click Kata, then Quit, to close it)
+- Run the app: `.venv\Scripts\python -m kata` (Quit is in its menu: click its tray icon, or right-click Kata)
 - Sprite preview: `.venv\Scripts\python -m kata.preview`
 - Tests: `.venv\Scripts\python -m pytest`
 - Coverage gate (the no-Qt modules, 90% of lines and branches): `.venv\Scripts\python -m coverage run -m pytest`, then `.venv\Scripts\python -m coverage report`
@@ -32,7 +32,7 @@ A pixel-art desktop pet for Windows 10/11. Python 3.14+, PySide6 (Qt 6 Widgets).
 - A rule that must hold for any input (the frame index stays in range, the feet stay inside the bounds) is a Hypothesis property test. Locally Hypothesis tries new inputs each run; CI runs `--hypothesis-profile=ci`, which repeats the same inputs, so a CI result can be reproduced.
 - A new no-Qt module goes into `[tool.coverage.report] include` in pyproject.toml and into `module-path` in cosmic-ray.toml; `tests/test_no_qt.py` fails until it is in both.
 - Windows-only code (ctypes, winreg) in the app lives in `src/kata/platform/windows.py` behind small functions, with imports guarded by `sys.platform == "win32"`. A developer tool in `tools/`, such as `inspect_kata.py`, may call ctypes itself, behind the same guard.
-- Never hard-code sprite facts: frame counts, frame size, fps, the ground line, the `held` anchor, the walk stride. Read them from `kata.json` through `kata.sheet`, which has no Qt, so any module can import it. Behaviour and physics numbers (timings, weights, gravity) go in config dataclasses such as `BehaviourConfig`, not as literals in the code.
+- Never hard-code sprite facts: frame counts, frame size, fps, the ground line, the `held` anchor, the walk stride, the tray image's box. Read them from `kata.json` through `kata.sheet`, which has no Qt, so any module can import it. Behaviour and physics numbers (timings, weights, gravity) go in config dataclasses such as `BehaviourConfig`, not as literals in the code.
 - Scale pixel art by whole numbers with `Qt.TransformationMode.FastTransformation`.
 
 ## Layout
@@ -42,6 +42,7 @@ src/kata/
   __main__.py        entry point (exists)
   app.py             QApplication setup, wiring, tray (exists)
   window.py          PetWindow: painting, the main tick, mouse input (exists)
+  menu.py            the tray icon and the menu it shares with a right-click on Kata (exists)
   animator.py        current frame, looping and one-shot (exists)   no Qt
   sheet.py           reads kata.json into sprite facts (exists)     no Qt
   sprites.py         cuts kata.png into QPixmap frames, and mirrors them (exists)
@@ -50,11 +51,11 @@ src/kata/
   brain.py           behaviour state machine (exists)               no Qt
   platforms.py       floors and window tops Kata can stand on       no Qt
   geometry.py        placement: floors, grip, bounds (exists)       no Qt
-  settings.py        load and save user settings                    no Qt
+  settings.py        load and save user settings (exists)           no Qt
   switches.py        developer switches, KATA_LOG lines (exists)    no Qt
-  crashlog.py        uncaught crashes appended to a file            no Qt
+  crashlog.py        uncaught crashes appended to a file (exists)   no Qt
   platform/
-    windows.py       ctypes and winreg: window rectangles, autostart
+    windows.py       ctypes, winreg: one copy (exists); later window rects, autostart   no Qt
   preview.py         sprite preview (exists)
 tests/
   test_<module>.py   one per no-Qt module

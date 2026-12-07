@@ -121,6 +121,23 @@ def test_the_point_nearest_another_is_found() -> None:
     assert tool.nearest([], (1, 1)) is None
 
 
+def test_of_several_windows_titled_kata_the_visible_one_is_kata() -> None:
+    # Naming the app "Kata" gives Qt's untitled windows, a menu's among them, the same title.
+    # They stay hidden until used, and Windows may list one before Kata's own.
+    assert tool.first_visible([(0x10, False), (0x20, True), (0x30, False)]) == 0x20
+
+
+def test_with_no_visible_window_titled_kata_there_is_no_kata() -> None:
+    assert tool.first_visible([(0x10, False), (0x30, False)]) is None
+    assert tool.first_visible([]) is None
+
+
+def test_of_two_visible_windows_titled_kata_the_one_on_top_is_taken() -> None:
+    # Windows lists top-level windows from the top down. An open menu sits above Kata, so a
+    # report made while one is open would describe the menu.
+    assert tool.first_visible([(0x10, False), (0x20, True), (0x30, True)]) == 0x20
+
+
 def test_the_box_around_some_points_ends_one_past_the_last() -> None:
     assert tool.bounding_box([(2, 7), (5, 1), (3, 3)]) == (2, 1, 6, 8)
     assert tool.bounding_box([]) is None

@@ -1,7 +1,8 @@
 """Read Kata's sprite sheet description, assets/kata.json.
 
 The sheet is one PNG (assets/kata.png) holding every frame on a grid, plus this JSON file saying
-which row is which animation, how big a frame is and where the ground line sits.
+which row is which animation, how big a frame is, where the ground line sits, and which box of
+idle's first frame is the tray image.
 
 This module is plain Python with no Qt, so any module can import the sprite facts and tests can
 call it anywhere. Cutting the PNG into frames needs Qt and lives in kata.sprites.
@@ -12,6 +13,9 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from importlib.resources import files
+from typing import Any
+
+type Box = tuple[int, int, int, int]  # x, y, w, h in frame pixels
 
 
 @dataclass(frozen=True)
@@ -37,11 +41,19 @@ class SheetInfo:
     frame_h: int
     ground_y: int  # the floor line: first empty row under the paws
     animations: dict[str, AnimationInfo]
+    icon: Box  # the tray image: this box of idle's first frame
 
 
 def read_sheet_info(name: str = "kata") -> SheetInfo:
     """Parse assets/<name>.json into typed objects. No Qt involved."""
-    raw = json.loads(files("kata").joinpath("assets", f"{name}.json").read_text(encoding="utf-8"))
+    text = files("kata").joinpath("assets", f"{name}.json").read_text(encoding="utf-8")
+    return parse_sheet_info(json.loads(text))
+
+
+def parse_sheet_info(raw: dict[str, Any]) -> SheetInfo:
+    """Turn the JSON's values into typed objects."""
+    if "icon" not in raw:
+        raise ValueError("the sprite sheet gives no `icon` box, so there is no tray image to cut")
     animations = {
         anim_name: AnimationInfo(
             name=anim_name,
@@ -60,6 +72,7 @@ def read_sheet_info(name: str = "kata") -> SheetInfo:
         frame_h=raw["frame"]["h"],
         ground_y=raw["ground_y"],
         animations=animations,
+        icon=tuple(raw["icon"]),
     )
 
 
