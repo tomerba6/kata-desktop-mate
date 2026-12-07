@@ -42,6 +42,7 @@ src/kata/
   __main__.py        entry point (exists)
   app.py             QApplication setup, wiring, tray (exists)
   window.py          PetWindow: painting, the main tick, mouse input (exists)
+  menu.py            the tray icon and the menu it shares with a right-click on Kata (exists)
   animator.py        current frame, looping and one-shot (exists)   no Qt
   sheet.py           reads kata.json into sprite facts (exists)     no Qt
   sprites.py         cuts kata.png into QPixmap frames, and mirrors them (exists)
