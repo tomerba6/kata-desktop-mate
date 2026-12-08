@@ -1,0 +1,282 @@
+# M6: Start with Windows
+
+**Status:** active · **Branch:** `m6-autostart` off `main` at `46b0630` · **Started:** 2026-12-08
+
+## Context
+
+BRIEF.md's M6 is an opt-in switch that brings Kata back after sign-in. The menu's "Start with
+Windows" item, which has been greyed out since M5, becomes a tick. Ticking it stores a command
+under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `Kata`, and Windows runs that
+command at each sign-in, with no console window. Unticking it removes the command.
+
+What shapes the plan, observed on this machine (read-only):
+
+- **`-m kata` works from any folder.** Kata is installed in the venv in editable mode
+  (`.venv\Lib\site-packages\__editable__.kata_desktop_mate-0.1.0.pth`). Windows starts Run
+  commands in a folder of its own choosing, so this matters. The venv has both `python.exe` and
+  `pythonw.exe`, plus `kata.exe`, pip's launcher for pyproject's `gui-scripts`.
+- **You disable startup apps in Task Manager, and Windows keeps their Run values when you do.**
+  `HKCU\...\Explorer\StartupApproved\Run` holds a mark for each entry. Discord, Steam, Docker
+  Desktop and six others are marked `03…` (disabled), and their Run values are still there.
+  OneDrive, Teams and four others are marked `02…` (enabled). Every mark is `REG_BINARY` except
+  `GalaxyClient`'s, which is an empty `REG_SZ`. Microsoft doesn't document this format.
+- **Task Manager will likely list Kata as "Python".** The venv's `pythonw.exe` describes itself as
+  "Python", published by the Python Software Foundation. `kata.exe` has no version info at all.
+  What Task Manager really shows is checked in step 3.
+- **No test starts `kata.app`.** Wiring the app touches no test that could reach the real
+  registry.
+- **Baseline:** 380 tests pass at `46b0630`.
+
+Not in scope: the packaged exe (M8). Its command is built and tested here, but it is first run in
+M8.
+
+## Decisions
+
+From the interview (2026-12-08):
+
+1. **Branch:** `m6-autostart` off `main` at `46b0630`. It is merged through a pull request with a
+   merge commit.
+2. **The tick follows Task Manager too.** The item is ticked only when Kata will really start. If
+   Kata is disabled in Task Manager's Startup apps, the item shows unticked. Ticking it in Kata
+   removes Task Manager's "disabled" mark, so Task Manager shows Enabled again.
+3. **The sign-in check:** first I run the stored command the way Windows would, and measure the
+   result. Then, while step 3 waits uncommitted, you sign out and in once. Signing out closes this
+   terminal. When you're back, run `claude --continue` in the repo and tell me what you saw. I
+   then check the running Kata: its process, and when it started.
+
+Defaults chosen without asking (approved with the plan):
+
+- **Where the code goes.** A new no-Qt module, `src/kata/autostart.py`, holds the rules: the two
+  key paths, the value name, building the command, what counts as on, and turning it on and off.
+  It reaches the registry through a small interface (a Protocol), so its tests use a fake backed
+  by a dict. `src/kata/platform/windows.py` gets three small functions on `HKEY_CURRENT_USER`:
+  read a value, write a string, delete a value. BRIEF had `set_autostart`/`is_autostart_enabled`
+  in `windows.py`. This split keeps the rules testable on any machine and inside the mutation
+  run, and keeps `windows.py` to "small functions" as CLAUDE.md asks. BRIEF is corrected at the
+  close.
+- **The command.** From source, the `pythonw.exe` beside `sys.executable`, quoted, then
+  ` -m kata`. That is the brief's choice; `kata.exe` is not used. When packaged
+  (`getattr(sys, "frozen", False)`), `sys.executable` quoted, with nothing after it. The path is
+  always quoted, so a folder with spaces works. If Kata is already running under `pythonw.exe`,
+  the command comes out the same.
+- **What "on" means.** The Run value is exactly this Kata's command, and Task Manager's mark, if
+  there is one, isn't "disabled". Disabled means a `REG_BINARY` whose first byte is 3. Anything
+  else counts as enabled, `GalaxyClient`'s empty `REG_SZ` included. Another command under the
+  name `Kata` (an old folder, another copy) shows unticked, and ticking replaces it. A tick that
+  said on would otherwise hide a command that no longer starts anything.
+- **Turning on** writes the Run value as `REG_SZ` and deletes the mark. **Turning off** deletes
+  both. Kata never writes a mark; it only removes one, so it never relies on the mark's format
+  beyond reading the first byte.
+- **Not in `settings.json`.** The registry is the record, as M5 decided. The tick is read from it
+  when the menu is built, each time the menu opens, and after each pick. That way a change made in
+  Task Manager shows up.
+- **Failures.** A write that raises `OSError` logs `autostart-not-set error=<Class>`. A read that
+  raises logs `autostart-not-read error=<Class>` and shows the item unticked. Either way Kata
+  carries on, as with `settings-not-saved`.
+- **New KATA_LOG lines.** `menu item=autostart checked=…` for each pick, and `autostart on=…` once
+  at start, after the `settings` line.
+- **Tests never touch the real keys.** The tests for `windows.py` work in a scratch key,
+  `HKCU\Software\KataTests\<uuid>`, which each test deletes afterwards. A test that dies midway
+  leaves only that harmless key, never a command that Windows would run at sign-in. The tests for
+  `autostart.py` use the dict.
+- **Mutation:** one run after step 2, over the eleven no-Qt modules. Every survivor is killed or
+  explained in the Session log. It is repeated at the close only if step 3 or 4 changes a no-Qt
+  module. Kata isn't started while it runs.
+- **Hand checks** come as a timed script of lettered parts. Each part starts with an action I can
+  match against the log or the registry, and is answered only after you've seen the result.
+
+## Approach
+
+Each step is one commit that leaves the project building with its tests passing. Commands run from
+the repo root in PowerShell. Every step also runs pytest under both Hypothesis profiles, the
+coverage gate, mypy, ruff and the format check. *Verify (me)* lists what comes on top of that.
+
+### 1. The start-with-Windows switch, without Qt
+
+The rules for the command, and for on and off, tested against a fake registry. Files:
+`src/kata/autostart.py` (new), `tests/test_autostart.py` (new), `pyproject.toml`,
+`cosmic-ray.toml`, CLAUDE.md (Layout: `autostart.py`, no Qt).
+
+- [ ] Write the failing tests:
+      - the command from source, for `C:\Kata\.venv\Scripts\python.exe`, is
+        `"C:\Kata\.venv\Scripts\pythonw.exe" -m kata`; from `pythonw.exe` it is the same; packaged,
+        for `C:\Program Files\Kata\Kata.exe`, it is that path quoted, alone;
+      - property, on Windows only (skipped elsewhere): for any folder name with spaces, non-ASCII
+        letters and the other characters Windows allows, `CommandLineToArgvW` splits the command
+        back into the exact path, then `-m`, `kata` (or the exe path alone);
+      - with the dict registry: off when nothing is there; after turning on, the Run value is the
+        command and there is no mark; after turning off, neither is there; turning off with
+        nothing there raises nothing;
+      - another command under `Kata` counts as off, and turning on replaces it;
+      - a mark of `03…` counts as off, and turning on removes it; `02…`, an empty `REG_SZ` and an
+        empty `REG_BINARY` count as on;
+      - the key paths and the value name are the documented ones, written out in the test;
+      - an `OSError` from the registry passes through, for the menu to handle;
+      - property: from any starting state (any Run value or none, any mark of any type or none),
+        after turning on or off, it reads back as what was asked, and no other value in the fake
+        changes.
+- [ ] Run them and see them fail for the right reason (no `kata.autostart`); implement. Add the
+      module to the coverage `include` and to `module-path`, and mark it in CLAUDE.md's Layout.
+
+**Verify (me):** the checks above, `tests/test_no_qt.py` included
+**Verify (you):** nothing beyond the tests
+**Commit:** `feat: the start-with-Windows switch, without Qt`
+
+### 2. The user's registry, in `platform/windows.py`
+
+The real registry behind that interface. Files: `src/kata/platform/windows.py`,
+`tests/test_platform_windows.py`.
+
+- [ ] Observe first, in a scratchpad script that writes only to a scratch key: what `winreg` gives
+      back for a `REG_SZ`, a `REG_BINARY` and an empty `REG_SZ`, and what it raises for a missing
+      value, a missing key, and a delete of either. Read the real `StartupApproved\Run` key too,
+      read-only. Note the results in the Session log.
+- [ ] Write the failing tests, each in its own scratch key, deleted afterwards:
+      - a written string reads back as the same text, stored as `REG_SZ` (checked with the test's
+        own `winreg` call);
+      - writing creates a missing key, and writing again overwrites;
+      - a `REG_BINARY` the test writes reads back as those bytes;
+      - a missing value and a missing key both read as None;
+      - delete removes the value; deleting a missing value or key raises nothing;
+      - the off-Windows import test also finds no registry functions.
+- [ ] Run them and see them fail for the right reason; implement. Update the module's docstring.
+- [ ] The mutation run over the eleven no-Qt modules, with every survivor killed or explained in
+      the Session log.
+
+**Verify (me):** the checks above; `reg query` on the real Run key shows no `Kata` value and
+nothing new, and `HKCU\Software\KataTests` is gone after the suite
+**Verify (you):** nothing beyond the tests
+**Commit:** `feat: read and write the user's registry values`
+
+### 3. Start with Windows in the menu, and Kata at sign-in
+
+The user-facing step. Files: `src/kata/menu.py`, `src/kata/app.py`, `tests/test_menu.py`.
+
+- [ ] Write the failing tests, with a fake switch:
+      - the item is enabled, ticked as the switch says when the menu is built;
+      - on each opening, the tick follows a change made outside the menu (Task Manager);
+      - ticking it turns the switch on, logging `menu item=autostart checked=True`; unticking
+        turns it off; `settings.json` is not touched;
+      - a turn that raises `OSError` logs `autostart-not-set error=PermissionError`, and the tick
+        shows what the switch then says;
+      - a read that raises logs `autostart-not-read`, and shows the item unticked;
+      - the items-in-order test: Start with Windows is enabled.
+- [ ] Run them and see them fail for the right reason; implement. In `app.py`, build the switch
+      with the real registry and the command for `sys.executable` and `frozen`, log
+      `autostart on=…`, and hand it to the menu. Update both modules' docstrings.
+
+**Verify (me):**
+- A run-kata launch: focus kept, styles and rect as before, `floor` gap 0, `autostart on=False`.
+- During your checks: after each pick or Task Manager change, `reg query` on the Run value and on
+  the mark.
+- The stored command, run the way Windows would: a scratchpad script hands the exact registry
+  string to `CreateProcess` from a folder outside the repo. Then a run-kata report: focus kept,
+  styles as before, `floor` gap 0. The process is `pythonw.exe`, and no new console window
+  appears (console and Windows Terminal windows counted before and after).
+- M5 step 5's crash probe again, but run by `pythonw.exe`, which has no stdout or stderr: one
+  `crash.log` entry in Qt's test folder, and exit code 1.
+- After you sign in again: the running Kata's interpreter is `pythonw.exe`, started after your
+  sign-in, and run-kata reports focus kept and `floor` gap 0.
+
+**Verify (you):** a timed script, sent when the step is built, in this order:
+- **A.** Open Kata's menu: Start with Windows is enabled and unticked. Tick it.
+- **B.** In Task Manager's Startup apps: is Kata listed, under what name and publisher, and is it
+  Enabled? Disable it there, then open Kata's menu: the item is unticked.
+- **C.** Tick it in Kata's menu, then reopen Task Manager: Kata shows Enabled.
+- **D.** Untick it: reopened, Task Manager no longer lists Kata.
+- **E.** Tick it again, Quit Kata, sign out and in: Kata appears on its own, with no console
+  window, and its menu shows the item ticked. Then `claude --continue`.
+- **F.** M5's items still work: a size change and Pause wandering.
+
+**Commit:** `feat: Start with Windows in the menu`
+
+### 4. Docs and memory sync, and close M6
+
+- [ ] Update the README, docs and CLAUDE.md wherever this milestone changed what they say, and
+      re-measure every number they quote:
+      - README: the menu paragraph, the "What's here" table (`autostart.py` and its tests), and a
+        note that from source the stored command points into this folder's `.venv`, so untick it
+        before moving or deleting the folder;
+      - run-kata's SKILL.md: the new log lines, and a gotcha: with Start with Windows on, a Kata
+        may already be running after sign-in, and `--launch` then gets `already-running`;
+      - CLAUDE.md: the Layout (`autostart.py`, and `platform/windows.py` without "later
+        autostart").
+- [ ] The mutation run again, only if a no-Qt module changed after step 2.
+- [ ] Tick M6 in BRIEF.md and cut its section to the goal, a link to this plan, and the choices
+      the brief left open (the Task Manager mark, where the rules live).
+- [ ] Update the memory files, if this milestone taught something worth keeping.
+
+**Verify (me):** each changed claim checked against the code or a command
+**Verify (you):** read the diff
+**Commit:** `docs: M6 docs sync`
+
+Then, as CLAUDE.md says: ask before pushing the branch, wait for CI to pass, and show you the pull
+request's title and description before opening it.
+
+## Files
+
+- **To change:**
+  - `src/kata/autostart.py` (new, no Qt): the key paths, the value name, `command`, the registry
+    Protocol, and the switch (on, turn on, turn off);
+  - `src/kata/platform/windows.py`: read, write and delete a value under `HKEY_CURRENT_USER`;
+  - `src/kata/menu.py`: Start with Windows enabled, its tick, its pick, its two failure lines;
+  - `src/kata/app.py`: the switch built and handed to the menu, and the `autostart` line;
+  - tests: `test_autostart.py` (new), `test_platform_windows.py`, `test_menu.py`;
+  - `pyproject.toml`, `cosmic-ray.toml`, CLAUDE.md, README.md, BRIEF.md,
+    `.claude/skills/run-kata/SKILL.md`.
+- **To reuse:**
+  - the `sys.platform` guard, `# pragma: no branch`, and the off-Windows import test in
+    `src/kata/platform/windows.py` and `tests/test_platform_windows.py`;
+  - `KataMenu.tick_item`, `follow_pet` (re-read on `aboutToShow`) and the `keep` failure pattern
+    in `src/kata/menu.py`; the `Rig` and `shown` in `tests/test_menu.py`;
+  - `printing_log` / `silent_log` in `src/kata/app.py`;
+  - `tools/inspect_kata.py`: `--launch`, the report and `--kill`; M5 step 5's crash probe, as
+    described in its Session log.
+
+## Verification
+
+Once step 4 is in:
+
+- **Tests and gates:** every test passes under both Hypothesis profiles. The eleven no-Qt modules
+  stay at 100% of lines and branches under the coverage gate. mypy, ruff and the format check
+  are clean, and CI is green on 3.14 and 3.15.
+- **Mutation:** the milestone's run has every survivor killed or explained.
+- **The registry:** ticking the item writes `Kata` to the Run key (`reg query
+  HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v Kata`), unticking removes it, and a
+  Task Manager disable shows as unticked.
+- **Sign-in:** Kata comes back on its own, under `pythonw.exe`, with no console window.
+
+## How to work this plan
+
+- **Resume:** be on the branch above, read this whole file, and take the first step not `[x]`.
+  `git log --oneline` on this file shows one commit per finished step; check the ticks against it.
+- **One step per request.** For "do 3 and 4", commit each once its checks pass unless it needs
+  the user's eyes or ears; the last one waits.
+- **Mark the step *(in progress)*** before starting. Wrong branch, or changes that belong to no
+  step: stop and ask.
+- **Tests first** for logic: see the new test fail for the right reason, then implement.
+- **Stop uncommitted:** run *Verify (me)*, mark it *(built, awaiting your ok)*, add a Session log
+  line naming any choice this plan didn't settle, and report: what changed, the check and its
+  result, what the user should check, what you decided on your own, and "ok to commit it, or tell
+  me what to change".
+- **The user's ok commits it** ("ok", "approved", or moving on): tick `[x]` with the date, stage
+  the step's files and this file by path, and use the step's *Commit* line. Never push.
+- **Feedback** on a waiting step: change it, check again, keep it waiting.
+- **Plan wrong?** Do the right thing and note it under Deviations; ask first if it changes a
+  decision or the scope.
+- **Last step committed:** set **Status:** to `done` and add a closing note under the title.
+
+## Progress
+
+- [x] **Plan approved** (2026-12-08)
+- [ ] **1. The start-with-Windows switch, without Qt**
+- [ ] **2. The user's registry, in `platform/windows.py`**
+- [ ] **3. Start with Windows in the menu, and Kata at sign-in**
+- [ ] **4. Docs and memory sync, and close M6**
+
+### Deviations
+
+### Session log
+
+- **2026-12-08:** Plan approved. Baseline: 380 tests passing under both Hypothesis profiles,
+  HEAD `46b0630`.
