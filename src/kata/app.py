@@ -18,11 +18,14 @@ walking speed at that size, paused if the settings say so, and a random.Random s
 the clock, Qt's desktop and a log function, and is set on top or not before it is shown.
 
 The menu (kata.menu) goes on the window, for a right-click on Kata, and on a tray icon showing
-Kata's head. It saves each change to the settings. Closing the menu, or any window, never ends the
-app: only Quit does.
+Kata's head. It saves each change to the settings. Its Start with Windows is a kata.autostart
+switch over the user's registry (kata.platform.windows), for the command that starts this Kata
+the way it runs now: from source, or as the packaged exe. Closing the menu, or any window, never
+ends the app: only Quit does.
 
-With KATA_LOG=1 in the environment, the log prints the settings, where Kata was placed and, from
-then on, each grab, release, landing, click, menu pick and change of state.
+With KATA_LOG=1 in the environment, the log prints the settings, whether Windows will start Kata
+at sign-in, where Kata was placed and, from then on, each grab, release, landing, click, menu
+pick and change of state.
 """
 
 from __future__ import annotations
@@ -32,17 +35,18 @@ import random
 import sys
 import time
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from PySide6.QtCore import QStandardPaths
 from PySide6.QtWidgets import QApplication
 
+from kata.autostart import Autostart, command
 from kata.body import Body, PhysicsConfig
 from kata.brain import BehaviourConfig, Brain
 from kata.crashlog import make_hook
 from kata.geometry import start_feet
 from kata.menu import KataMenu, make_tray
-from kata.platform.windows import claim_mutex
+from kata.platform.windows import UserRegistry, claim_mutex
 from kata.settings import load
 from kata.sheet import read_sheet_info, walk_speed
 from kata.sprites import load_frames, tray_icon
@@ -91,7 +95,10 @@ def main() -> None:
         log=log,
     )
     window.set_on_top(settings.on_top)
-    menu = KataMenu(window, settings, path, log=log, on_quit=QApplication.quit)
+    frozen = getattr(sys, "frozen", False)  # True in the packaged exe
+    autostart = Autostart(UserRegistry(), command(PureWindowsPath(sys.executable), frozen))
+    menu = KataMenu(window, settings, path, log=log, on_quit=QApplication.quit, autostart=autostart)
+    log("autostart", on=menu.autostart_item.isChecked())
     window.menu = menu
     tray = make_tray(menu, tray_icon(sheet))
     tray.show()

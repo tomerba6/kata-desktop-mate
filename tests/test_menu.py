@@ -48,15 +48,41 @@ class FakePet:
         self.calls.append(("set_on_top", on))
 
 
-class Rig:
-    """A KataMenu over a FakePet, saving to `path`, with a recording log and a quit counter."""
+class FakeSwitch:
+    """Start with Windows as kata.autostart.Autostart offers it, with the registry's refusals."""
 
-    def __init__(self, path: Path, settings: Settings | None = None) -> None:
+    def __init__(self, on: bool = False) -> None:
+        self.on = on
+        self.turns: list[bool] = []
+        self.read_refusal: OSError | None = None  # raised by enabled() while set
+        self.turn_refusal: OSError | None = None  # raised by turn() while set
+
+    def enabled(self) -> bool:
+        if self.read_refusal is not None:
+            raise self.read_refusal
+        return self.on
+
+    def turn(self, on: bool) -> None:
+        self.turns.append(on)
+        if self.turn_refusal is not None:
+            raise self.turn_refusal
+        self.on = on
+
+
+class Rig:
+    """A KataMenu over a FakePet and a FakeSwitch, saving to `path`, logging and counting quits."""
+
+    def __init__(
+        self, path: Path, settings: Settings | None = None, switch: FakeSwitch | None = None
+    ) -> None:
         self.pet = FakePet()
+        self.switch = switch or FakeSwitch()
         self.path = path
         self.logged: list[tuple[str, dict[str, object]]] = []
         self.quits = 0
-        self.menu = KataMenu(self.pet, settings or Settings(), path, log=self.log, on_quit=self.quit)
+        self.menu = KataMenu(
+            self.pet, settings or Settings(), path, log=self.log, on_quit=self.quit, autostart=self.switch
+        )
 
     def log(self, event: str, **fields: object) -> None:
         self.logged.append((event, fields))
@@ -115,21 +141,21 @@ def shown(menu: QMenu) -> list[tuple[str, bool, bool, bool]]:
 
 
 @pytest.mark.parametrize(
-    ("settings", "size"),
-    [(Settings(), "3x"), (Settings(scale=4, paused=True, on_top=False), "4x")],
+    ("settings", "size", "started"),
+    [(Settings(), "3x", False), (Settings(scale=4, paused=True, on_top=False), "4x", True)],
     ids=["defaults", "others"],
 )
-def test_the_items_in_order_ticked_as_the_settings_say(
-    app: QApplication, tmp_path: Path, settings: Settings, size: str
+def test_the_items_in_order_ticked_as_the_settings_and_the_switch_say(
+    app: QApplication, tmp_path: Path, settings: Settings, size: str, started: bool
 ) -> None:
-    rig = Rig(tmp_path / "settings.json", settings)
+    rig = Rig(tmp_path / "settings.json", settings, FakeSwitch(on=started))
     assert shown(rig.menu) == [
         ("Pause wandering", True, settings.paused, True),
         ("Sit", True, False, True),
         ("Sleep", True, False, True),
         ("Size", False, False, True),
         ("Always on top", True, settings.on_top, True),
-        ("Start with Windows", True, False, False),  # greyed out until milestone 6
+        ("Start with Windows", True, started, True),
         ("Quit", False, False, True),
     ]
     assert shown(rig.sizes()) == [(f"{scale}x", True, f"{scale}x" == size, True) for scale in (2, 3, 4)]
@@ -213,7 +239,8 @@ def test_a_save_that_fails_is_logged_and_the_change_still_takes_effect(
 
 
 def test_each_pick_logs_a_menu_line_and_quit_quits(rig: Rig) -> None:
-    for text in ("Pause wandering", "Sit", "Sleep", "4x", "Always on top", "Sleep", "Quit"):
+    picks = ("Pause wandering", "Sit", "Sleep", "4x", "Always on top", "Start with Windows", "Sleep", "Quit")
+    for text in picks:
         rig.pick(text)
     assert rig.menu_lines() == [
         {"item": "pause", "checked": True},
@@ -221,10 +248,62 @@ def test_each_pick_logs_a_menu_line_and_quit_quits(rig: Rig) -> None:
         {"item": "sleep", "checked": True},
         {"item": "4x", "checked": True},
         {"item": "on-top", "checked": False},
+        {"item": "autostart", "checked": True},
         {"item": "sleep", "checked": False},  # it was ticked: Kata carries on
         {"item": "quit", "checked": False},
     ]
     assert rig.quits == 1
+
+
+# --- Start with Windows ---------------------------------------------------------------------------
+
+
+def test_start_with_windows_turns_the_switch_on_and_off_and_saves_nothing(rig: Rig) -> None:
+    rig.pick("Start with Windows")
+    assert (rig.switch.turns, rig.ticked("Start with Windows")) == ([True], (True,))
+    rig.pick("Start with Windows")
+    assert (rig.switch.turns, rig.ticked("Start with Windows")) == ([True, False], (False,))
+    assert rig.menu_lines() == [
+        {"item": "autostart", "checked": True},
+        {"item": "autostart", "checked": False},
+    ]
+    assert not rig.path.exists()  # the registry is its record, not settings.json
+    assert rig.pet.calls == []
+
+
+def test_on_each_opening_start_with_windows_follows_the_switch(rig: Rig) -> None:
+    # Task Manager can disable it, or something else remove it, while Kata runs.
+    for on in (True, False, True):
+        rig.switch.on = on
+        rig.open()
+        assert rig.ticked("Start with Windows") == (on,)
+
+
+def test_a_refused_turn_is_logged_and_the_tick_shows_what_the_switch_says(
+    app: QApplication, tmp_path: Path
+) -> None:
+    switch = FakeSwitch(on=False)
+    switch.turn_refusal = PermissionError(13, "Access is denied")
+    rig = Rig(tmp_path / "settings.json", switch=switch)
+    rig.pick("Start with Windows")  # Qt ticks it first
+    assert rig.logged == [
+        ("menu", {"item": "autostart", "checked": True}),
+        ("autostart-not-set", {"error": "PermissionError"}),
+    ]
+    assert rig.ticked("Start with Windows") == (False,)  # still off, as the switch says
+
+
+def test_a_refused_read_is_logged_and_shows_the_item_unticked(app: QApplication, tmp_path: Path) -> None:
+    switch = FakeSwitch(on=True)
+    switch.read_refusal = PermissionError(13, "Access is denied")
+    rig = Rig(tmp_path / "settings.json", switch=switch)
+    assert rig.logged == [("autostart-not-read", {"error": "PermissionError"})]  # when the menu is built
+    assert rig.ticked("Start with Windows") == (False,)
+    rig.open()
+    assert rig.logged[-1] == ("autostart-not-read", {"error": "PermissionError"})
+    switch.read_refusal = None
+    rig.open()
+    assert rig.ticked("Start with Windows") == (True,)
 
 
 def test_the_tray_icon_says_kata_and_a_left_click_opens_the_menu_at_the_pointer(rig: Rig) -> None:

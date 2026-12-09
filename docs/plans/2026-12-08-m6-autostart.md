@@ -152,7 +152,7 @@ nothing new, and `HKCU\Software\KataTests` is gone after the suite
 
 The user-facing step. Files: `src/kata/menu.py`, `src/kata/app.py`, `tests/test_menu.py`.
 
-- [ ] Write the failing tests, with a fake switch:
+- [x] Write the failing tests, with a fake switch:
       - the item is enabled, ticked as the switch says when the menu is built;
       - on each opening, the tick follows a change made outside the menu (Task Manager);
       - ticking it turns the switch on, logging `menu item=autostart checked=True`; unticking
@@ -161,7 +161,7 @@ The user-facing step. Files: `src/kata/menu.py`, `src/kata/app.py`, `tests/test_
         shows what the switch then says;
       - a read that raises logs `autostart-not-read`, and shows the item unticked;
       - the items-in-order test: Start with Windows is enabled.
-- [ ] Run them and see them fail for the right reason; implement. In `app.py`, build the switch
+- [x] Run them and see them fail for the right reason; implement. In `app.py`, build the switch
       with the real registry and the command for `sys.executable` and `frozen`, log
       `autostart on=…`, and hand it to the menu. Update both modules' docstrings.
 
@@ -271,7 +271,7 @@ Once step 4 is in:
 - [x] **Plan approved** (2026-12-08)
 - [x] **1. The start-with-Windows switch, without Qt** (2026-12-09)
 - [x] **2. The user's registry, in `platform/windows.py`** (2026-12-09)
-- [ ] **3. Start with Windows in the menu, and Kata at sign-in**
+- [x] **3. Start with Windows in the menu, and Kata at sign-in** (2026-12-09)
 - [ ] **4. Docs and memory sync, and close M6**
 
 ### Deviations
@@ -377,3 +377,75 @@ Once step 4 is in:
 
   Results: 408 tests pass under both profiles. All eleven no-Qt modules are at 100% of lines and
   branches, and mypy, ruff and the format check are clean.
+- **2026-12-09, step 3 (before the hand checks):** Choices the plan left open:
+  - `menu.py` has a second Protocol, `Switch` (`enabled()`, `turn(on)`), which
+    `kata.autostart.Autostart` fits. `KataMenu` takes it as `autostart=`.
+  - The tick is read through `started()`, which logs `autostart-not-read` and gives False when
+    the read raises, at build, on every `aboutToShow`, and after each pick. A failing registry
+    logs once per opening.
+  - `app.py` builds `Autostart(UserRegistry(), command(PureWindowsPath(sys.executable), frozen))`,
+    with `frozen = getattr(sys, "frozen", False)`, and logs `autostart on=` from the menu's
+    first tick, so the registry is read once at start.
+  - The hand checks run F before E, so the sign-out, which ends this session, comes last, in a
+    round of its own.
+
+  Observed:
+  - **Tests first:** every menu test failed on the missing `autostart` argument. Against a stub
+    that took it and did nothing, the 7 new or changed tests failed and M5's 10 others passed.
+  - **The stored command, started the way Windows would:** a scratchpad probe handed the line to
+    `CreateProcess` from `C:\Windows\System32`. A first try passed it as a PowerShell argument,
+    and PowerShell 5.1 dropped its quotes (both processes' command lines showed the path
+    unquoted), so that run doesn't count. Read from a file, the exact line,
+    `"C:\Users\tomer\PycharmProjects\kata-desktop-mate\.venv\Scripts\pythonw.exe" -m kata`,
+    reached both processes: the venv's `pythonw.exe` launcher and the interpreter's own
+    `pythonw.exe`. Kata's window appeared after 0.31 s, focus was kept, and no console window
+    (classic, Windows Terminal or pseudo console) appeared within 2 s. run-kata: styles as
+    before, rect 216x216 physical, `floor` gap 0.
+  - **M5 step 5's crash probe under `pythonw.exe`** (no stdout or stderr), in Qt's test mode:
+    exit code 1 after 1.09 s, through the venv's launcher too; one `crash.log` entry with the
+    time and the traceback; no process left. The test folder `%LOCALAPPDATA%\qttest`, made by
+    the probe, was removed; the real `crash.log` doesn't exist.
+  - **run-kata launch:** focus kept; `settings ... fallbacks=none`, then `autostart on=False`;
+    styles as before, rect 216x216 physical, `floor` gap 0.
+  - A read-only scratchpad watcher notes `Run\Kata`, the mark and Kata's log lines, with the
+    time, during the hand checks.
+
+  Results so far: 412 tests pass under both profiles, and mypy, ruff and the format check are
+  clean. No no-Qt module changed.
+- **2026-12-09, step 3, hand checks round 1 (A–D and F):** the user: all pass. Task Manager
+  lists the entry as **pythonw.exe** with **no publisher** (not "Python", as the plan guessed),
+  Status Enabled. Matched against the watcher's timeline and the log:
+  - **A:** `Run\Kata` appeared as a `REG_SZ` holding exactly the command above, with
+    `menu item=autostart checked=True`. No mark.
+  - **Task Manager writes a mark of its own:** opening Startup apps with Kata's entry there wrote
+    `020000000000000000000000` (enabled), each of the three times. Disable wrote `03000000`
+    followed by an 8-byte time. So 2 means enabled and 3 disabled, as step 1 inferred, now seen.
+  - **B:** after Disable, the user saw Kata's menu unticked.
+  - **C:** the tick deleted the mark (`mark: none`, then the `menu` line); Task Manager, reopened,
+    wrote `02…` again and showed Enabled.
+  - **D:** unticking removed both the Run value and the mark; Task Manager no longer listed Kata.
+  - **F:** `4x`, `3x`, then `pause checked=True`. No `to=walk` from the pause to
+    `pause checked=False` 50 s later; a walk 32 s after that.
+  - Outside the script, during F's pause, Start with Windows was ticked and unticked once more,
+    with Task Manager opened between; it left neither value behind.
+- **2026-12-09, step 3, hand checks round 2 (E, sign-out and sign-in):** the user: pass. Kata
+  appeared on its own about 30 s after the desktop showed, no console window was noticed, and
+  its menu showed Start with Windows ticked. Matched against the timeline, the processes and
+  run-kata:
+  - **The tick:** `Run\Kata` written at 20:11:55 with the exact command, with its `menu` line.
+  - **Signed out with Kata running:** the user forgot E's Quit. The log has no `quit` line and
+    stops mid-routine at 20:12:40; Windows closed Kata at sign-out. No `crash.log` was written,
+    and `settings.json` was unchanged.
+  - **At sign-in:** the user signed in at 20:13 (`quser`). `explorer.exe` started at 20:13:04
+    and, 14 s later, started the venv's `pythonw.exe` with the exact command as its child; the
+    interpreter, also `pythonw.exe`, is the launcher's child. `Run\Kata` still held the command,
+    with no mark.
+  - **run-kata** (a report, not a launch, so no `focus` line): styles as before, rect 216x216
+    physical, `floor` gap 0.
+  - The watcher was stopped by the sign-out, as planned; its timeline was kept up to then.
+  - Asked whether Task Manager could show Kata instead of pythonw.exe: not reliably before M8.
+    The venv's `pythonw.exe` is signed by the Python Software Foundation and describes itself
+    as "Python", yet Task Manager showed its file name and no publisher, so how it names an
+    entry isn't known. Pointing the command at pip's `.venv\Scripts\kata.exe` was weighed and
+    left: it would change the brief's choice, depends on an editable install, and M8 replaces
+    it. Step 4 adds an M8 check of the name Task Manager shows for the packaged exe.
