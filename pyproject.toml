@@ -50,6 +50,7 @@ source = ["kata"]
 # the modules really import disagree. The Qt modules are checked by hand instead (CLAUDE.md).
 include = [
     "*/kata/animator.py",
+    "*/kata/autostart.py",
     "*/kata/body.py",
     "*/kata/brain.py",
     "*/kata/crashlog.py",

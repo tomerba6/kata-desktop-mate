@@ -54,6 +54,7 @@ src/kata/
   settings.py        load and save user settings (exists)           no Qt
   switches.py        developer switches, KATA_LOG lines (exists)    no Qt
   crashlog.py        uncaught crashes appended to a file (exists)   no Qt
+  autostart.py       start with Windows: the Run command, on and off (exists)   no Qt
   platform/
     windows.py       ctypes, winreg: one copy (exists); later window rects, autostart   no Qt
   preview.py         sprite preview (exists)

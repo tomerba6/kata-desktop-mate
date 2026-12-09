@@ -17,6 +17,7 @@
 [cosmic-ray]
 module-path = [
     "src/kata/animator.py",
+    "src/kata/autostart.py",
     "src/kata/body.py",
     "src/kata/brain.py",
     "src/kata/crashlog.py",

@@ -97,7 +97,7 @@ The rules for the command, and for on and off, tested against a fake registry. F
 `src/kata/autostart.py` (new), `tests/test_autostart.py` (new), `pyproject.toml`,
 `cosmic-ray.toml`, CLAUDE.md (Layout: `autostart.py`, no Qt).
 
-- [ ] Write the failing tests:
+- [x] Write the failing tests:
       - the command from source, for `C:\Kata\.venv\Scripts\python.exe`, is
         `"C:\Kata\.venv\Scripts\pythonw.exe" -m kata`; from `pythonw.exe` it is the same; packaged,
         for `C:\Program Files\Kata\Kata.exe`, it is that path quoted, alone;
@@ -115,7 +115,7 @@ The rules for the command, and for on and off, tested against a fake registry. F
       - property: from any starting state (any Run value or none, any mark of any type or none),
         after turning on or off, it reads back as what was asked, and no other value in the fake
         changes.
-- [ ] Run them and see them fail for the right reason (no `kata.autostart`); implement. Add the
+- [x] Run them and see them fail for the right reason (no `kata.autostart`); implement. Add the
       module to the coverage `include` and to `module-path`, and mark it in CLAUDE.md's Layout.
 
 **Verify (me):** the checks above, `tests/test_no_qt.py` included
@@ -269,7 +269,7 @@ Once step 4 is in:
 ## Progress
 
 - [x] **Plan approved** (2026-12-08)
-- [ ] **1. The start-with-Windows switch, without Qt**
+- [x] **1. The start-with-Windows switch, without Qt** (2026-12-09)
 - [ ] **2. The user's registry, in `platform/windows.py`**
 - [ ] **3. Start with Windows in the menu, and Kata at sign-in**
 - [ ] **4. Docs and memory sync, and close M6**
@@ -280,3 +280,36 @@ Once step 4 is in:
 
 - **2026-12-08:** Plan approved. Baseline: 380 tests passing under both Hypothesis profiles,
   HEAD `46b0630`.
+- **2026-12-09:** Before step 1, a separate commit (`50ea014`), asked for by the user after a
+  prompt audit: run-kata's SKILL.md now says M1's calibration covered the lines the report had
+  then, since the `cpu` line came later.
+- **2026-12-09, step 1:** Choices the plan left open:
+  - The names: `command(executable, frozen)`, and `Autostart(registry, command)` with
+    `enabled()` and `turn(on)`. `Registry` is a Protocol of `read`, `write` and `delete`, each
+    taking the key path and the value name. `Value` is what winreg gives back for a value:
+    `str | bytes | int | list[str]`. `DISABLED = 3` is the first byte of a disabling mark.
+  - `command` takes a `PureWindowsPath`, so the tests work it out the same way off Windows,
+    where a `Path` would take the backslashes for part of a file name.
+  - `turn(True)` writes the Run value first and then deletes the mark, so a refused write
+    changes nothing. `turn(False)` deletes the Run value, then the mark. `enabled()` reads the
+    mark only when the Run value is this Kata's.
+  - Only `bytes` starting with 3 disable. A string mark, even `"\x03"`, or a number counts as
+    enabled; the tests cover both, and GalaxyClient's empty string.
+  - That 2 means enabled and 3 disabled is read from the marks on this machine, not seen in
+    Task Manager yet; step 3's check B shows it.
+  - Test helpers: `FakeRegistry` (a dict) and `RefusingRegistry` (raises `PermissionError`).
+    `DISABLED_MARK` is made up in the shape seen (a 3, then 8 bytes of time), not copied from
+    this machine's registry. The property test also puts values named `Kata` under a third key,
+    to show that only the two places change.
+
+  Observed:
+  - **Tests first:** collection failed on the missing `kata.autostart`. Against a stub with the
+    right names (an empty command, never on, turning that does nothing), 17 of the 20 tests
+    failed. The 3 that passed hold either way: the key names, "off when nothing is there", and
+    "turning off with nothing there raises nothing".
+  - **`tests/test_no_qt.py`** failed for the coverage gate, the mutation run and CLAUDE.md's
+    Layout, naming `kata.autostart` each time, until it was in all three.
+  - **Speed:** the slowest new test took 0.11 s, so none is marked `slow`.
+
+  Results: 400 tests pass under both profiles. All eleven no-Qt modules are at 100% of lines and
+  branches, and mypy, ruff and the format check are clean.
