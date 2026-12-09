@@ -36,11 +36,16 @@ LOG and PNG must be outside the repo; the tool refuses repo paths. Put them in t
   - first a `settings` line: `scale`, `paused`, `on_top`, and `fallbacks`, which is `none` when
     `settings.json` was read whole, `missing` when there is none yet, another reason word for a
     file it couldn't use, or the fields that fell back to their defaults;
+  - then an `autostart` line: `on=True` when Windows will start this Kata at sign-in, that is,
+    the Run key holds this Kata's command and Task Manager hasn't disabled it;
   - a `grab`, `release`, `landed` or `click` line each time it is handled;
   - a `menu` line for each pick from the menu: `item` (`pause`, `sit`, `sleep`, `2x`, `3x`, `4x`,
-    `on-top` or `quit`) and `checked`, the tick the pick asked for. It comes before any `state`
-    line the pick causes. Closing the menu without a pick logs nothing;
+    `on-top`, `autostart` or `quit`) and `checked`, the tick the pick asked for. It comes before
+    any `state` line the pick causes. Closing the menu without a pick logs nothing;
   - `settings-not-saved error=<exception>` if a change couldn't be saved; it stays in effect;
+  - `autostart-not-set error=<exception>` if the registry refused a pick of Start with Windows,
+    and `autostart-not-read error=<exception>` each time it couldn't be read; the item then shows
+    unticked;
   - a `state` line (`from`, `to`, `facing`, `feet`) whenever its state or facing changes. A turn
     mid-walk is `from=walk to=walk`. A state picked again, such as idle after idle, gets no line.
 
@@ -91,8 +96,8 @@ by the scale (1.5 at 150%).
 | `ground line` | Where the sprite's ground line lands: window top + ground_y x scale x screen scale | within 1 px of the floor row |
 | `cpu` | CPU time Kata's process used over the measurement, as a percentage of one core and of all cores; the second is Task Manager's figure (`--cpu` only) | about 1% of one core: M1's baseline was 1.09% over 10 s (0.07% of all 16 cores); M2 read 1.41% and 0.78% over 30 s at rest; M3 read 1.46% over 30 s while Kata wandered |
 
-The step 4 calibration of M1 (2026-11-24) matched the user's hand checks on every line it
-measures.
+The step 4 calibration of M1 (2026-11-24) matched the user's hand checks on every line the
+report had then. The `cpu` line was added after it.
 
 ## Gotchas
 
@@ -122,7 +127,17 @@ measures.
 - **Focus:** the `focus` line only means something if the user didn't click anything during the
   launch.
 - **Two processes:** from the venv, `python -m kata` runs as two processes: the venv's launcher
-  and the interpreter. `--kill` stops the interpreter, and the launcher exits with it.
+  and the interpreter. `--kill` stops the interpreter, and the launcher exits with it. A Kata
+  started by Windows at sign-in is the same, with `pythonw.exe` for both.
+- **Started at sign-in:** with Start with Windows ticked, Windows starts a Kata at each sign-in,
+  without `KATA_LOG`, so it has no log. `--launch` then refuses (`launch: Kata is already
+  running; --kill it first`): `--kill` it first, or report on it without `--launch`.
+  `reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v Kata` shows whether the entry
+  is there; Task Manager's mark is under `...\Explorer\StartupApproved\Run`, also named `Kata`.
+- **The registry in checks:** opening Task Manager's Startup apps writes an enabled mark
+  (`02` and eleven zero bytes) for Kata's entry if it has none; Disable writes `03`, three zero
+  bytes and the time. Ticking Start with Windows deletes the mark, and unticking deletes both
+  values (M6 plan, step 3).
 - **CPU precision:**
   - Windows counts process time in whole clock ticks of 15.625 ms (measured: every step between
     readings was exactly 0.015625 s). So a 10 s measurement moves in steps of about 0.16% of one
