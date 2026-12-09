@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/tomerba6/kata-desktop-mate/actions/workflows/ci.yml/badge.svg)](https://github.com/tomerba6/kata-desktop-mate/actions/workflows/ci.yml)
 
-Kata is a pixel-art fox that will live on your Windows desktop: standing on the taskbar, wandering, sitting, napping, hopping when clicked, and riding on other windows.
+Kata is a pixel-art fox that will live on your Windows desktop: standing on the taskbar, wandering, sitting, napping and hopping when clicked.
 
 Right now Kata lives along the bottom of your screen, in a window that doesn't look like one: no title bar, no border, no taskbar button, and see-through around the fox. Left alone, it walks left and right, turning at the screen's edges, sits, and naps with Zs after a quiet spell. Click it and it hops with hearts, then carries on with what it was doing; a click on a napping Kata wakes it. Pick it up with the left button and it dangles by the scruff; let go and it falls and lands, or flick it and it flies, without ever leaving the screen. You can catch it in mid-air.
 
@@ -39,7 +39,7 @@ Calling `.venv\Scripts\python` directly means you never have to activate the vir
 
 | Path | What it is |
 | :-- | :-- |
-| `BRIEF.md` | The roadmap: nine milestones, each built from its own plan in `docs/plans/` |
+| `BRIEF.md` | The roadmap: eight milestones to v1 (M0 to M8; M7 moved to after v1), each built from its own plan in `docs/plans/`, and ideas for after v1 |
 | `CLAUDE.md` | Project rules Claude Code reads at the start of every session |
 | `src/kata/assets/kata.png` | The sprite sheet: 7 animations, 48x48 frames |
 | `src/kata/assets/kata.json` | Which row is which animation, frame counts, speeds, the walk's stride, and the box the tray image is cut from |

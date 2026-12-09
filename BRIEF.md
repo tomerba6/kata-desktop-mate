@@ -8,7 +8,6 @@ Kata is a pixel-art fox that lives on the Windows desktop. This brief is the roa
 - Kata stands on the taskbar, wanders left and right, sits, and naps when left alone.
 - Click Kata and it hops with hearts.
 - Pick Kata up with the mouse and it dangles. Let go and it falls and lands.
-- Kata can land on, walk along and sit on the top edge of other windows, and falls when the window goes away.
 - A tray icon gives a menu: pause, sit, sleep, size, start with Windows, quit. Settings are remembered.
 - It ships as a Windows exe that runs without Python installed.
 
@@ -21,8 +20,9 @@ Kata is a pixel-art fox that lives on the Windows desktop. This brief is the roa
 - [x] M4 React to a click
 - [x] M5 Tray menu and settings
 - [x] M6 Start with Windows
-- [ ] M7 Stand on windows
 - [ ] M8 Package and polish
+
+M7, Stand on windows, was moved to [After v1](#after-v1) on 2026-12-09. M8 keeps its number.
 
 ## How to run a session
 
@@ -76,7 +76,7 @@ Done. The plan, with its decisions, what was measured on the way and what was le
 
 **Goal:** left alone, Kata behaves like a pet.
 
-Done. The plan, with its decisions, what was measured on the way and what was left open (two real screens, unchecked): [docs/plans/2026-11-25-m3-wander.md](docs/plans/2026-11-25-m3-wander.md). The smoke test M7 extends is the ten-minute one in `tests/test_window.py`, which drives the real `PetWindow`.
+Done. The plan, with its decisions, what was measured on the way and what was left open (two real screens, unchecked): [docs/plans/2026-11-25-m3-wander.md](docs/plans/2026-11-25-m3-wander.md). The smoke test that standing on windows (After v1) would extend is the ten-minute one in `tests/test_window.py`, which drives the real `PetWindow`.
 
 ### M4 React to a click
 
@@ -107,7 +107,36 @@ Done. The plan, with its decisions and what was measured on the way: [docs/plans
 - From source the command is `"<venv>\Scripts\pythonw.exe" -m kata`, the path quoted. At sign-in Windows started it with no console window. Task Manager lists it as pythonw.exe with no publisher.
 - The registry is the record: Start with Windows is not in `settings.json`, and the tick is read afresh each time the menu opens.
 
-### M7 Stand on windows
+### M8 Package and polish
+
+**Build**
+
+- An app icon (`.ico`, several sizes) made from the sprite by a small script in `tools/`.
+- A PyInstaller build with no console window that includes `kata/assets`. Start with a one-folder build. Take the exact flags from the current PyInstaller documentation, and confirm the `importlib.resources` loading in `sheet.py` and `sprites.py` works in the built exe.
+- Autostart already stores the exe's path, quoted, when packaged (`kata.autostart.command`, since M6). Check it in the built exe.
+- Crisp pixels at 125% and 150% display scaling: a pure, tested function chooses the scale so each sprite pixel covers a whole number of device pixels at the screen's `devicePixelRatio()`.
+- The tray image too. Since M5 it is one 24x24 crop of the sheet at 1:1, sized for 150%, where the tray slot is 24 pixels. That it lands one sprite pixel per screen pixel there is inferred, not measured. At other scalings Windows resizes it. At 150% Qt asks the icon for 36 pixels, and given a larger image it picks that one and shrinks it smoothly (M5 plan, step 4).
+- Hide Kata while a fullscreen app is in front. Slow the tick while asleep.
+- A release workflow: a `v*` tag runs the checks, builds the PyInstaller exe on `windows-latest`, zips it and publishes it as a GitHub Release. CI also builds the package on every push without publishing it, so a broken build shows up before the tag does.
+- A `CHANGELOG.md` in the Keep a Changelog format, with a "Known limitations" section (an unsigned exe, Windows only).
+- README with a short GIF, then the `v1.0.0` tag.
+
+**Check by hand**
+
+- The exe runs on a Windows account or machine that has no Python.
+- Start with Windows in the exe: ticked, the Run value names the exe, and Kata starts at the next sign-in. Look at the name and publisher Task Manager's Startup apps shows for it. From source it showed pythonw.exe with no publisher, although that file is signed and describes itself as "Python", so how Task Manager names an entry isn't known (M6 plan, step 3).
+- Idle CPU stays under 1%.
+- Windows SmartScreen may warn about an unsigned exe. That is expected.
+
+## After v1
+
+- A speech bubble, then reminders that use it: stretch, coffee, time to stop gaming.
+- A study timer: Kata naps while you focus and wakes you when time is up.
+- Come when called: Kata runs to the cursor on a hotkey.
+- More art: new poses go in `tools/make_sprites.py`, new rows in the sheet.
+- Stand on windows (was M7): other windows become platforms. Left out of v1 on 2026-12-09 because it isn't wanted for now. Its section below is kept as it was written for v1, to plan with `/staged-plan` if it comes back.
+
+### Stand on windows (was M7)
 
 **Goal:** other windows become platforms. This is the hard milestone; build it in the order below and keep each step working.
 
@@ -137,34 +166,6 @@ Done. The plan, with its decisions and what was measured on the way: [docs/plans
 
 - `EnumWindows` returns top-level windows front to back in practice; the segment logic relies on that order.
 - Monitors with different scaling have different `devicePixelRatio()` values. Convert per screen.
-
-### M8 Package and polish
-
-**Build**
-
-- An app icon (`.ico`, several sizes) made from the sprite by a small script in `tools/`.
-- A PyInstaller build with no console window that includes `kata/assets`. Start with a one-folder build. Take the exact flags from the current PyInstaller documentation, and confirm the `importlib.resources` loading in `sheet.py` and `sprites.py` works in the built exe.
-- Autostart already stores the exe's path, quoted, when packaged (`kata.autostart.command`, since M6). Check it in the built exe.
-- Crisp pixels at 125% and 150% display scaling: a pure, tested function chooses the scale so each sprite pixel covers a whole number of device pixels at the screen's `devicePixelRatio()`.
-- The tray image too. Since M5 it is one 24x24 crop of the sheet at 1:1, sized for 150%, where the tray slot is 24 pixels. That it lands one sprite pixel per screen pixel there is inferred, not measured. At other scalings Windows resizes it. At 150% Qt asks the icon for 36 pixels, and given a larger image it picks that one and shrinks it smoothly (M5 plan, step 4).
-- Hide Kata while a fullscreen app is in front. Slow the tick while asleep.
-- A release workflow: a `v*` tag runs the checks, builds the PyInstaller exe on `windows-latest`, zips it and publishes it as a GitHub Release. CI also builds the package on every push without publishing it, so a broken build shows up before the tag does.
-- A `CHANGELOG.md` in the Keep a Changelog format, with a "Known limitations" section (an unsigned exe, Windows only).
-- README with a short GIF, then the `v1.0.0` tag.
-
-**Check by hand**
-
-- The exe runs on a Windows account or machine that has no Python.
-- Start with Windows in the exe: ticked, the Run value names the exe, and Kata starts at the next sign-in. Look at the name and publisher Task Manager's Startup apps shows for it. From source it showed pythonw.exe with no publisher, although that file is signed and describes itself as "Python", so how Task Manager names an entry isn't known (M6 plan, step 3).
-- Idle CPU stays under 1%.
-- Windows SmartScreen may warn about an unsigned exe. That is expected.
-
-## After v1
-
-- A speech bubble, then reminders that use it: stretch, coffee, time to stop gaming.
-- A study timer: Kata naps while you focus and wakes you when time is up.
-- Come when called: Kata runs to the cursor on a hotkey.
-- More art: new poses go in `tools/make_sprites.py`, new rows in the sheet.
 
 ## References
 
