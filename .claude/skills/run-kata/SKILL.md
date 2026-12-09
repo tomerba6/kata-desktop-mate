@@ -91,8 +91,8 @@ by the scale (1.5 at 150%).
 | `ground line` | Where the sprite's ground line lands: window top + ground_y x scale x screen scale | within 1 px of the floor row |
 | `cpu` | CPU time Kata's process used over the measurement, as a percentage of one core and of all cores; the second is Task Manager's figure (`--cpu` only) | about 1% of one core: M1's baseline was 1.09% over 10 s (0.07% of all 16 cores); M2 read 1.41% and 0.78% over 30 s at rest; M3 read 1.46% over 30 s while Kata wandered |
 
-The step 4 calibration of M1 (2026-11-24) matched the user's hand checks on every line it
-measures.
+The step 4 calibration of M1 (2026-11-24) matched the user's hand checks on every line the
+report had then. The `cpu` line was added after it.
 
 ## Gotchas
 
