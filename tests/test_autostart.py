@@ -151,6 +151,14 @@ def test_turned_on_the_run_value_is_the_command_and_there_is_no_mark() -> None:
     assert kata.enabled()
 
 
+def test_a_command_read_back_as_a_new_string_still_counts_as_on() -> None:
+    # winreg builds a new string on every read: equal text is what counts, not the same object.
+    copy = "".join(FROM_SOURCE)
+    assert copy == FROM_SOURCE and copy is not FROM_SOURCE
+    kata, _ = switch({RUN_VALUE: copy})
+    assert kata.enabled()
+
+
 def test_turned_off_neither_the_run_value_nor_the_mark_is_left() -> None:
     kata, registry = switch({RUN_VALUE: FROM_SOURCE, MARK: ENABLED_MARK})
     kata.turn(False)

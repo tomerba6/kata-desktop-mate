@@ -127,11 +127,11 @@ The rules for the command, and for on and off, tested against a fake registry. F
 The real registry behind that interface. Files: `src/kata/platform/windows.py`,
 `tests/test_platform_windows.py`.
 
-- [ ] Observe first, in a scratchpad script that writes only to a scratch key: what `winreg` gives
+- [x] Observe first, in a scratchpad script that writes only to a scratch key: what `winreg` gives
       back for a `REG_SZ`, a `REG_BINARY` and an empty `REG_SZ`, and what it raises for a missing
       value, a missing key, and a delete of either. Read the real `StartupApproved\Run` key too,
       read-only. Note the results in the Session log.
-- [ ] Write the failing tests, each in its own scratch key, deleted afterwards:
+- [x] Write the failing tests, each in its own scratch key, deleted afterwards:
       - a written string reads back as the same text, stored as `REG_SZ` (checked with the test's
         own `winreg` call);
       - writing creates a missing key, and writing again overwrites;
@@ -139,8 +139,8 @@ The real registry behind that interface. Files: `src/kata/platform/windows.py`,
       - a missing value and a missing key both read as None;
       - delete removes the value; deleting a missing value or key raises nothing;
       - the off-Windows import test also finds no registry functions.
-- [ ] Run them and see them fail for the right reason; implement. Update the module's docstring.
-- [ ] The mutation run over the eleven no-Qt modules, with every survivor killed or explained in
+- [x] Run them and see them fail for the right reason; implement. Update the module's docstring.
+- [x] The mutation run over the eleven no-Qt modules, with every survivor killed or explained in
       the Session log.
 
 **Verify (me):** the checks above; `reg query` on the real Run key shows no `Kata` value and
@@ -270,11 +270,18 @@ Once step 4 is in:
 
 - [x] **Plan approved** (2026-12-08)
 - [x] **1. The start-with-Windows switch, without Qt** (2026-12-09)
-- [ ] **2. The user's registry, in `platform/windows.py`**
+- [x] **2. The user's registry, in `platform/windows.py`** (2026-12-09)
 - [ ] **3. Start with Windows in the menu, and Kata at sign-in**
 - [ ] **4. Docs and memory sync, and close M6**
 
 ### Deviations
+
+- **2:** The plan said `windows.py` gets three small functions. They are the three methods of
+  one small class, `UserRegistry`, so it fits `kata.autostart`'s `Registry` as it is, and step 3
+  hands `UserRegistry()` to the switch. `windows.py` imports `Value` from `kata.autostart` for
+  `read`'s return type.
+- **2:** `tests/test_autostart.py` changed too, though the step's file list didn't name it: one
+  test, for a survivor of the mutation run. Added with the user's ok (Session log, step 2).
 
 ### Session log
 
@@ -312,4 +319,61 @@ Once step 4 is in:
   - **Speed:** the slowest new test took 0.11 s, so none is marked `slow`.
 
   Results: 400 tests pass under both profiles. All eleven no-Qt modules are at 100% of lines and
+  branches, and mypy, ruff and the format check are clean.
+- **2026-12-09, step 2:** Observed first, with a scratchpad probe that wrote only under
+  `HKCU\Software\KataTests\probe-<uuid>` and removed it:
+  - **What winreg gives back:** a string value is a `str` (an empty one is `""`), a binary value
+    is `bytes`, a DWORD is an `int`. An empty binary value comes back as `None`, like a missing
+    one; `kata.autostart` counts both as no mark, so either way it means enabled.
+  - **What it raises:** a missing value, a missing key, and deleting either all raise
+    `FileNotFoundError` (WinError 2). Writing again overwrites. `CreateKeyEx` makes a key two
+    levels down at once. `DeleteKey` on a key that still has a subkey raises `PermissionError`
+    (WinError 5), so the tests' clean-up deletes from the bottom up.
+  - **The real marks**, read only: 6 binary values starting with 02, 9 starting with 03, all 12
+    bytes long, and one empty string.
+
+  Choices the plan left open:
+  - `UserRegistry` (see Deviations): `read` returns winreg's value, or None on
+    `FileNotFoundError`; `write` uses `CreateKeyEx` with `KEY_SET_VALUE` and stores `REG_SZ`;
+    `delete` opens with `KEY_SET_VALUE` and swallows only `FileNotFoundError`. Any other refusal
+    raises.
+  - The tests set up and check values with winreg directly (`put`, `stored`, `gone`), not through
+    the module, and `user()` is typed as `kata.autostart.Registry`, so mypy checks the fit. Each
+    test's key is `Software\KataTests\<uuid>`, made only by the test, and the fixture deletes it,
+    and `KataTests` when empty.
+  - A snapshot of the real Run and StartupApproved keys was taken before the step, to compare
+    with after.
+
+  Observed:
+  - **Tests first:** the 7 registry tests failed on the missing `UserRegistry`; the off-Windows
+    test passed, since off Windows the class doesn't exist either way. Against a stub (reads
+    None, writes and deletes nothing), 4 failed at first. The delete test passed by reading back
+    through the stub, so it now checks with its own winreg call, and 5 failed. The 2 that pass
+    against the stub hold either way: a missing value reads None, and deleting a missing one
+    raises nothing.
+  - **mypy:** the test helper that stores a value needed `str | bytes`, not `object`: typeshed
+    matches `SetValueEx` by the registry type.
+  - **The real keys:** after the suite, and again after the mutation run, the Run and
+    StartupApproved keys matched the snapshot exactly, there was no `Kata` value, and no
+    `KataTests` key was left.
+  - **Mutation run**, over the eleven no-Qt modules: 1477 of 1663 killed in 4464 s, none timed
+    out or incompetent, and `git status` showed every module back as before. The 186 left:
+    - **As at the close of M5 (117):** module for module, the same (`brain` 61, `crashlog` 22,
+      `platform/windows` 17, `body` 11, `settings` 4, `drag` 1, `geometry` 1).
+    - **Type hints (66 new):** the `|` in `type Value = str | bytes | int | list[str]`, in
+      `Registry.read`'s and `_disables`'s `Value | None` (55, in `autostart.py`), and in
+      `UserRegistry.read`'s return type (11), swapped for each other operator. Python never
+      evaluates them: hints aren't evaluated under `from __future__ import annotations`, and a
+      `type` alias only when something asks for its value. mypy strict rejects each kind
+      (`valid-type`, checked on mutated copies of both files), and CI runs mypy.
+    - **`SetValueEx`'s reserved argument, 0 as 1 or -1 (2 new):** Python documents it as ignored,
+      and under both mutants the write tests still found the text, stored as `REG_SZ`.
+    - **`enabled()`'s `==` as `is` (1 new), now killed:** the dict registry handed back the very
+      string written, so `is` held in the tests. The real winreg makes a new string on each read,
+      so with it Kata would never show as started. With the user's ok,
+      `test_a_command_read_back_as_a_new_string_still_counts_as_on` was added to
+      `tests/test_autostart.py`. It failed against the mutant put in by hand, alone of the 21,
+      and passed once `==` was back; `git diff` showed `autostart.py` as committed.
+
+  Results: 408 tests pass under both profiles. All eleven no-Qt modules are at 100% of lines and
   branches, and mypy, ruff and the format check are clean.
