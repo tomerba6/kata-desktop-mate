@@ -1,6 +1,26 @@
 # M6: Start with Windows
 
-**Status:** active · **Branch:** `m6-autostart` off `main` at `46b0630` · **Started:** 2026-12-08
+**Status:** done · **Branch:** `m6-autostart` off `main` at `46b0630` · **Started:** 2026-12-08
+
+> **Closed 2026-12-09.** All four steps shipped, plus a separate docs commit before step 1 (the
+> run-kata calibration note). The changes from the plan are under Deviations: the registry code
+> is one small class, `UserRegistry`, not three functions, and step 2 added a test to
+> `tests/test_autostart.py`.
+>
+> **Measured at the close:**
+> - 412 tests pass under both Hypothesis profiles. The eleven no-Qt modules are at 100% of lines
+>   and branches under the coverage gate. ruff, its format check and mypy (strict) are clean.
+> - The mutation run in step 2 killed 1477 of 1663 mutants. The 186 left are explained in the
+>   Session log, under step 2; the one that pointed at a real gap (`==` as `is` in `enabled()`)
+>   is now killed. No no-Qt module changed after it, so it wasn't repeated.
+> - Your hand checks in step 3: A to F all pass. At sign-in, Explorer started the stored command
+>   14 s after it started, as `pythonw.exe` with no console window; run-kata found the styles as
+>   before and `floor` gap 0.
+> - Seen on the way: Task Manager lists the entry as pythonw.exe with no publisher, and keeps a
+>   mark of its own (`02…` enabled, `03…` disabled), which ticking in Kata removes.
+> - Not checked: the packaged exe (M8, which now checks Start with Windows in it), and a second
+>   screen.
+> - CI on `m6-autostart` runs when the branch is pushed.
 
 ## Context
 
@@ -192,7 +212,7 @@ The user-facing step. Files: `src/kata/menu.py`, `src/kata/app.py`, `tests/test_
 
 ### 4. Docs and memory sync, and close M6
 
-- [ ] Update the README, docs and CLAUDE.md wherever this milestone changed what they say, and
+- [x] Update the README, docs and CLAUDE.md wherever this milestone changed what they say, and
       re-measure every number they quote:
       - README: the menu paragraph, the "What's here" table (`autostart.py` and its tests), and a
         note that from source the stored command points into this folder's `.venv`, so untick it
@@ -201,10 +221,10 @@ The user-facing step. Files: `src/kata/menu.py`, `src/kata/app.py`, `tests/test_
         may already be running after sign-in, and `--launch` then gets `already-running`;
       - CLAUDE.md: the Layout (`autostart.py`, and `platform/windows.py` without "later
         autostart").
-- [ ] The mutation run again, only if a no-Qt module changed after step 2.
-- [ ] Tick M6 in BRIEF.md and cut its section to the goal, a link to this plan, and the choices
+- [x] The mutation run again, only if a no-Qt module changed after step 2. (None did.)
+- [x] Tick M6 in BRIEF.md and cut its section to the goal, a link to this plan, and the choices
       the brief left open (the Task Manager mark, where the rules live).
-- [ ] Update the memory files, if this milestone taught something worth keeping.
+- [x] Update the memory files, if this milestone taught something worth keeping.
 
 **Verify (me):** each changed claim checked against the code or a command
 **Verify (you):** read the diff
@@ -272,7 +292,7 @@ Once step 4 is in:
 - [x] **1. The start-with-Windows switch, without Qt** (2026-12-09)
 - [x] **2. The user's registry, in `platform/windows.py`** (2026-12-09)
 - [x] **3. Start with Windows in the menu, and Kata at sign-in** (2026-12-09)
-- [ ] **4. Docs and memory sync, and close M6**
+- [x] **4. Docs and memory sync, and close M6** (2026-12-09)
 
 ### Deviations
 
@@ -449,3 +469,29 @@ Once step 4 is in:
     entry isn't known. Pointing the command at pip's `.venv\Scripts\kata.exe` was weighed and
     left: it would change the brief's choice, depends on an editable install, and M8 replaces
     it. Step 4 adds an M8 check of the name Task Manager shows for the packaged exe.
+- **2026-12-09, step 4:** Docs brought in line with M6, each number they quote measured again:
+  - **README:** the menu paragraph lists Start with Windows, and a new paragraph says what it
+    does, how Task Manager's Disable and the tick work together, to untick it before moving or
+    deleting the folder, and that Task Manager lists it as pythonw.exe with no publisher. The
+    "What's here" table gains `autostart.py`, says what `platform/windows.py`, `app.py`,
+    `menu.py` and `test_menu.py` now do, and counts ten tested no-Qt modules. Still true,
+    re-measured: 7 animations at 48x48, the 16 ms tick, 180 seeded runs, nine milestones, CI on
+    3.14 and 3.15, the 90% gate.
+  - **run-kata's SKILL.md:** the `autostart` line, `menu item=autostart`, `autostart-not-set`
+    and `autostart-not-read`; and gotchas: a Kata started at sign-in has no log and makes
+    `--launch` refuse (its message checked in `inspect_kata.py`), it runs as two `pythonw.exe`
+    processes, and what Task Manager writes in the registry.
+  - **CLAUDE.md:** the Layout line for `platform/windows.py`, and the architecture rule, which
+    now says Windows code sits behind small functions and classes, naming `UserRegistry`.
+  - **BRIEF.md:** M6 ticked and cut to its goal, this plan and the choices it left open. M8's
+    autostart line says the exe's path is already stored when packaged, and its hand checks gain
+    Start with Windows in the exe and the name Task Manager shows for it.
+  - **Memory:** the hand-checks note gained the sign-out round and the watcher; a new note says
+    PowerShell 5.1 drops the quotes inside native arguments.
+  - **Mutation run:** not repeated. `git diff --name-only f3cb379` lists no no-Qt module, so
+    step 2's run stands.
+  - A search for "greyed", "milestone 6" and the brief's old function names found only BRIEF's
+    own note on the change.
+
+  Results: 412 tests pass under both profiles. All eleven no-Qt modules are at 100% of lines and
+  branches, and mypy, ruff and the format check are clean.

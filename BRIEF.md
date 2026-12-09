@@ -20,7 +20,7 @@ Kata is a pixel-art fox that lives on the Windows desktop. This brief is the roa
 - [x] M3 Wander, sit, sleep
 - [x] M4 React to a click
 - [x] M5 Tray menu and settings
-- [ ] M6 Start with Windows
+- [x] M6 Start with Windows
 - [ ] M7 Stand on windows
 - [ ] M8 Package and polish
 
@@ -100,25 +100,12 @@ Done. The plan, with its decisions, what was measured on the way and what was le
 
 **Goal:** an opt-in switch that brings Kata back after sign-in.
 
-**Build**
+Done. The plan, with its decisions and what was measured on the way: [docs/plans/2026-12-08-m6-autostart.md](docs/plans/2026-12-08-m6-autostart.md). The choices this brief left open:
 
-- In `platform/windows.py`: `set_autostart(enabled)` and `is_autostart_enabled()` using `winreg` on `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value name `Kata`.
-- The command to store: when packaged (`getattr(sys, "frozen", False)`), the exe path. From source, the virtual environment's `pythonw.exe` with `-m kata`; `pythonw` runs without a console window.
-- Wire the tray toggle to it.
-
-**Check by hand**
-
-- Toggle on, then run `reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v Kata`: the value is there.
-- Sign out and in: Kata appears, with no console window.
-- Toggle off: the value is gone.
-
-**Tests**
-
-- The command-building function for both cases. Registry access sits behind a small interface so a fake can stand in.
-
-**Watch out**
-
-- Guard Windows imports with `sys.platform == "win32"` so the tests still collect on any machine.
+- The rules live in a no-Qt module, `kata.autostart`, tested against a dict standing in for the registry. `platform/windows.py` only reads, writes and deletes values (`UserRegistry`). The brief had `set_autostart` and `is_autostart_enabled` in `windows.py`.
+- The item is ticked only when Windows will start this Kata: the Run value is exactly its command, and Task Manager's Startup apps hasn't disabled it. Task Manager keeps a mark of its own under `HKCU\...\Explorer\StartupApproved\Run`, also named `Kata`: `02…` enabled, `03…` disabled. Windows doesn't document it. Ticking the item in Kata deletes the mark, so the entry is enabled there again; Kata never writes one.
+- From source the command is `"<venv>\Scripts\pythonw.exe" -m kata`, the path quoted. At sign-in Windows started it with no console window. Task Manager lists it as pythonw.exe with no publisher.
+- The registry is the record: Start with Windows is not in `settings.json`, and the tick is read afresh each time the menu opens.
 
 ### M7 Stand on windows
 
@@ -157,7 +144,7 @@ Done. The plan, with its decisions, what was measured on the way and what was le
 
 - An app icon (`.ico`, several sizes) made from the sprite by a small script in `tools/`.
 - A PyInstaller build with no console window that includes `kata/assets`. Start with a one-folder build. Take the exact flags from the current PyInstaller documentation, and confirm the `importlib.resources` loading in `sheet.py` and `sprites.py` works in the built exe.
-- Autostart stores the exe path when running packaged.
+- Autostart already stores the exe's path, quoted, when packaged (`kata.autostart.command`, since M6). Check it in the built exe.
 - Crisp pixels at 125% and 150% display scaling: a pure, tested function chooses the scale so each sprite pixel covers a whole number of device pixels at the screen's `devicePixelRatio()`.
 - The tray image too. Since M5 it is one 24x24 crop of the sheet at 1:1, sized for 150%, where the tray slot is 24 pixels. That it lands one sprite pixel per screen pixel there is inferred, not measured. At other scalings Windows resizes it. At 150% Qt asks the icon for 36 pixels, and given a larger image it picks that one and shrinks it smoothly (M5 plan, step 4).
 - Hide Kata while a fullscreen app is in front. Slow the tick while asleep.
@@ -168,6 +155,7 @@ Done. The plan, with its decisions, what was measured on the way and what was le
 **Check by hand**
 
 - The exe runs on a Windows account or machine that has no Python.
+- Start with Windows in the exe: ticked, the Run value names the exe, and Kata starts at the next sign-in. Look at the name and publisher Task Manager's Startup apps shows for it. From source it showed pythonw.exe with no publisher, although that file is signed and describes itself as "Python", so how Task Manager names an entry isn't known (M6 plan, step 3).
 - Idle CPU stays under 1%.
 - Windows SmartScreen may warn about an unsigned exe. That is expected.
 
